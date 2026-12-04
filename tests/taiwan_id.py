@@ -35,7 +35,7 @@ def regions_cover(boxes, expected):
                and b['y'] <= y0 and b['y'] + b['h'] >= y1 for b in boxes)
 
 
-def create_fixture(path, *, separated=False, contrast=False):
+def create_fixture(path, *, separated=False, contrast=False, rotation=None):
     card = Image.new('RGB', (760, 440), '#f5f0df')
     draw = ImageDraw.Draw(card)
     text_layer = Image.new('L', card.size, 0)
@@ -60,6 +60,9 @@ def create_fixture(path, *, separated=False, contrast=False):
     if contrast:
         card = card.filter(ImageFilter.GaussianBlur(1.0))
         text_layer = text_layer.filter(ImageFilter.MaxFilter(3))
+    if rotation is not None:
+        card = card.transpose(rotation)
+        text_layer = text_layer.transpose(rotation)
     card.save(path)
     return text_layer
 
@@ -113,10 +116,26 @@ def run(args, root, url):
         boxes = detect(ocr_line('姓名：溫測試', 18, 90), ocr_line('出生日期：1990/06/21', 18, 135),
                        ocr_line('身分證字號：Z201003096', 18, 180))
         check('same card still detects the name and date of birth', {'name', 'dob', 'id'}.issubset({b['kind'] for b in boxes}), boxes)
+        for name, text in (
+            ('adjacent demographic marker', 'Z201003096 M'), ('adjacent date', 'Z201003096 1991/06/21'),
+            ('trailing table border', 'Z201003096|'), ('dash suffix', 'Z201003096-01'),
+        ):
+            boxes = detect(label, ocr_line(text, 165, 90))
+            check(f'full ID before {name}', regions_cover(boxes, (165, 90, 322, 114)), boxes)
+        boxes = detect(ocr_line('NO.Z201003096', 96, 90))
+        check('full ID after a punctuated prefix', regions_cover(boxes, (144, 90, 301, 114)), boxes)
+        boxes = detect(ocr_line('|Z201003096|', 96, 90))
+        check('full ID between two table borders', regions_cover(boxes, (112, 90, 269, 114)), boxes)
+        boxes = detect(ocr_line('Z201003096 A123456789', 96, 90))
+        check('two separate IDs on one row', regions_cover(boxes, (96, 90, 253, 114)) and
+              regions_cover(boxes, (272, 90, 429, 114)), boxes)
 
         for name, options in (
             ('clear synthetic card', {}), ('spaced head and check digit', {'separated': True}),
             ('low-contrast synthetic card', {'contrast': True, 'separated': True}),
+            ('low-contrast synthetic card turned 90 degrees', {'contrast': True, 'separated': True, 'rotation': Image.Transpose.ROTATE_90}),
+            ('low-contrast synthetic card turned 180 degrees', {'contrast': True, 'separated': True, 'rotation': Image.Transpose.ROTATE_180}),
+            ('low-contrast synthetic card turned 270 degrees', {'contrast': True, 'separated': True, 'rotation': Image.Transpose.ROTATE_270}),
         ):
             path = root / (name + '.png')
             glyphs = create_fixture(path, **options)
@@ -133,6 +152,12 @@ def run(args, root, url):
             check(f'{name}: all 10 glyphs covered in exported PNG', exposed == 0, f'{exposed} exposed synthetic glyph pixels')
             with Image.open(path) as source:
                 caption = (38, 360, 175, 407)
+                if options.get('rotation') is not None:
+                    caption = {
+                        Image.Transpose.ROTATE_90: (360, 760 - 175, 407, 760 - 38),
+                        Image.Transpose.ROTATE_180: (760 - 175, 440 - 407, 760 - 38, 440 - 360),
+                        Image.Transpose.ROTATE_270: (440 - 407, 38, 440 - 360, 175),
+                    }[options['rotation']]
                 check(f'{name}: unrelated caption preserved',
                       ImageChops.difference(source.crop(caption), output.crop(caption)).getbbox() is None)
         browser.close()

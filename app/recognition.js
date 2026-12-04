@@ -386,8 +386,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       else rows.push({ anchor: glyph.box, entries: [glyph] });
     }
 
-    function scanRun(run) {
-      if (run.length !== 10 && run.length !== 9) return;
+    function scanNumber(run) {
       const text = run.map(({ char }) => char).join('');
       const box = unionEntryBoxes({ entries: run }, run.map((_, i) => i));
       const height = heightOf(box);
@@ -402,6 +401,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       const firstAlternatives = leading ? text[0] : ({ 0: 'O', 1: 'IL', 2: 'Z', 5: 'S', 6: 'G', 8: 'B' }[text[0]] || '');
       if (run.length === 10 && !firstAlternatives) return;
       const rawDigits = missingFirst ? text : text.slice(1);
+      if (identity.fromLabel && (rawDigits.match(/\d/g) || []).length < 7) return;
       const hidden = /[*○●□?]/.test(rawDigits);
       if (hidden && (!labelled || !leading || (rawDigits.match(/\d/g) || []).length < 2)) return;
       const digits = [...rawDigits].map(char => digitLookalikes[char] || char).join('').replace(/[*○●□?]/g, '0');
@@ -425,13 +425,34 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
         w: (box.right - box.left) * scale, h: height * scale });
     }
 
+    function scanRun(run) {
+      if (run.length === 9 || run.length === 10) {
+        scanNumber(run);
+        return;
+      }
+      if (run.length < 11) return;
+      // A nearby word or another ID can share the same OCR line. Only use a
+      // segment with real spacing, punctuation, or a rule at its boundary.
+      const boundary = (before, after) => !before || !after || after.delimiterBefore ||
+        /^[|!]$/.test(before.char) || /^[|!]$/.test(after.char) ||
+        after.box.left - before.box.right >= Math.max(7, Math.min(heightOf(before.box), heightOf(after.box)) * .43);
+      for (let i = 0; i + 10 <= run.length; i++) {
+        if (boundary(run[i - 1], run[i]) && boundary(run[i + 9], run[i + 10])) scanNumber(run.slice(i, i + 10));
+      }
+    }
+
     for (const { entries } of rows) {
       let run = [];
+      let delimiterBefore = false;
       for (const entry of entries.sort((a, b) => a.box.left - b.box.left)) {
-        if (/^[-‐‑–—.·]$/.test(entry.char)) continue;
+        if (/^[-‐‑–—.·]$/.test(entry.char)) {
+          delimiterBefore = true;
+          continue;
+        }
         if (entry.label || !/^[A-Z0-9|!*○●□?]$/.test(entry.char)) {
           scanRun(run);
           run = [];
+          delimiterBefore = false;
           continue;
         }
         const previous = run.at(-1)?.box;
@@ -443,7 +464,8 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
             run = [];
           }
         }
-        run.push(entry);
+        run.push({ ...entry, delimiterBefore });
+        delimiterBefore = false;
       }
       scanRun(run);
     }
@@ -965,6 +987,7 @@ function localIdThreshold(canvas) {
   const radius = Math.max(5, Math.round(height * .13));
   for (let y = 0; y < height; y++) {
     const top = Math.max(0, y - radius), bottom = Math.min(height, y + radius + 1);
+    let dark = 0;
     for (let x = 0; x < width; x++) {
       const left = Math.max(0, x - radius), right = Math.min(width, x + radius + 1);
       const sum = integral[bottom * stride + right] - integral[top * stride + right]
@@ -972,6 +995,14 @@ function localIdThreshold(canvas) {
       const i = (y * width + x) * 4;
       const value = pixels.data[i] + 12 < sum / ((bottom - top) * (right - left)) ? 0 : 255;
       pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value;
+      if (!value) dark++;
+    }
+    // The shaded strip's long horizontal edge is not part of the number.
+    if (dark > width * .48) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = 255;
+      }
     }
   }
   ctx.putImageData(pixels, 0, 0);
@@ -996,11 +1027,21 @@ async function scanIdAreas(native, worker, identity) {
     ctx.imageSmoothingQuality = 'high';
     ctx.filter = 'grayscale(1)';
     ctx.drawImage(native, x, y, w, h, 0, 0, crop.width, crop.height);
-    localIdThreshold(crop);
     await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' });
-    const result = await worker.recognize(crop, {}, { blocks: true });
-    const candidates = detect(extractOcrLines(result.data || {}), 1, crop.width, crop.height, null, { fromLabel: true });
-    for (const box of candidates.filter(box => box.kind === 'id')) {
+    const recognizeCrop = async () => {
+      const result = await worker.recognize(crop, {}, { blocks: true });
+      const detail = { fromLabel: true, complete: [] };
+      const boxes = detect(extractOcrLines(result.data || {}), 1, crop.width, crop.height, null, detail);
+      return { boxes: boxes.filter(box => box.kind === 'id'), complete: detail.complete.length > 0 };
+    };
+    const gray = await recognizeCrop();
+    let boxes = gray.boxes;
+    if (!gray.complete) {
+      localIdThreshold(crop);
+      const threshold = await recognizeCrop();
+      boxes = threshold.complete ? threshold.boxes : boxes.concat(threshold.boxes);
+    }
+    for (const box of boxes) {
       results.push({ ...box, x: x + box.x * w / crop.width, y: y + box.y * h / crop.height,
         w: box.w * w / crop.width, h: box.h * h / crop.height });
     }
