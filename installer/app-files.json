@@ -17,7 +17,7 @@
   },
   {
     "path": "index.html",
-    "sha256": "c846bc2845dd60114d5bd69a938d73a37e1f85f6dc236411a00d2b2020339862"
+    "sha256": "7ce2204c5c7d9075b9f8a05c85f291222688a52667a2ad3da9bf3f9aacab5d2b"
   },
   {
     "path": "privacy_tool.ico",
@@ -25,7 +25,7 @@
   },
   {
     "path": "recognition.js",
-    "sha256": "496e8e4048c446ddb2f3aa948ee411d37506e14ea3e9ac04c0a78bd6c5d107b8"
+    "sha256": "24f18b352154bcc88e62b682ab239b0e6b6d8a86d8cf761287ae754a69cded4d"
   },
   {
     "path": "vendor/SOURCES.txt",
@@ -141,6 +141,6 @@
   },
   {
     "path": "啟動工具.py",
-    "sha256": "a81012dfd8dc0e982a4fe862f5779e8161aa87d6c630a158053fb8aa9d586c33"
+    "sha256": "3c8ed96b214d8277babe0b27c3b67c2c8aa2e078c1917416747ed527dbbde68e"
   }
 ]

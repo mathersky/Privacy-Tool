@@ -89,18 +89,20 @@ function ruledPage(canvas) {
   return {column,cleaned,ruled};
 }
 
-function detect(lines,scale,width,height,grid){
+function detect(lines,scale,width,height,grid, identity = {}){
 const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCounter=0;
+  const taiwanIdLabel = /(?:國民)?身[分份][證証](?:統一編號|字號|號碼?|編號)?|統一編號|\b(?:NATIONAL\s+ID(?:\s*(?:NUMBER|NO\.?))?|ID\s*(?:NUMBER|NO\.?))\b/i;
+  const digitLookalikes = { O: '0', Q: '0', D: '0', I: '1', L: '1', '|': '1', '!': '1', Z: '2', S: '5', G: '6', B: '8' };
   function addCandidate(kind, bbox, confidence = null) {
     if (!bbox || !Number.isFinite(bbox.left) || !Number.isFinite(bbox.top)) return;
     const sourceScale = Number.isFinite(bbox.scale) ? bbox.scale : 1;
     const textHeight = Math.max(1, (bbox.bottom - bbox.top) * sourceScale);
-    const padX = kind === 'name'
+    const padX = bbox.taiwanId ? Math.max(4, Math.min(16, textHeight * .23)) : kind === 'name'
       ? Math.max(3, Math.min(10, textHeight * .18))
       : kind === 'phone'
         ? Math.max(2, Math.min(6, textHeight * .12))
         : Math.max(1, Math.min(4, image.naturalWidth * .0025));
-    const padY = kind === 'name' || kind === 'phone'
+    const padY = bbox.taiwanId ? Math.max(3, Math.min(12, textHeight * .19)) : kind === 'name' || kind === 'phone'
       ? Math.max(2, Math.min(6, textHeight * .12))
       : Math.max(1, Math.min(3, image.naturalHeight * .0018));
     const x = Math.max(0, bbox.left * bbox.scale - padX);
@@ -339,21 +341,6 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     return found;
   }
 
-  function idGeometryPlausible(info, compact, start, end) {
-    const indices = compact.positions.slice(start, end);
-    if (indices.length !== 10) return false;
-    const boxes = indices.map(index => info.entries[index] && info.entries[index].box);
-    if (boxes.some(box => !box)) return false;
-    for (let index = 1; index < boxes.length; index++) {
-      const previous = boxes[index - 1];
-      const current = boxes[index];
-      const height = Math.max(previous.bottom - previous.top, current.bottom - current.top, 1);
-      const gap = current.left - previous.right;
-      if (gap > Math.max(8, height * .8) || gap < -height * .35) return false;
-    }
-    return true;
-  }
-
   function validTaiwanId(value) {
     const normalized = String(value || '').toUpperCase();
     if (!/^[A-Z][1289]\d{8}$/.test(normalized)) return false;
@@ -363,6 +350,103 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     let sum = Math.floor(code / 10) + (code % 10) * 9;
     for (let index = 0; index < weights.length; index++) sum += Number(normalized[index + 1]) * weights[index];
     return (sum + Number(normalized[9])) % 10 === 0;
+  }
+
+  function scanTaiwanIds(infos, scale) {
+    const heightOf = box => box.bottom - box.top;
+    const centerY = box => (box.top + box.bottom) / 2;
+    const rowOverlap = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const aligned = (a, b) => rowOverlap(a, b) >= Math.min(heightOf(a), heightOf(b)) * .55;
+    const labels = [];
+    const glyphs = [];
+    for (const info of infos) {
+      const view = compactText(info, char => !/\s/.test(char));
+      const raw = { text: info.text, positions: info.entries.map((_, i) => i) };
+      const label = fieldView(info, view, raw, taiwanIdLabel);
+      const labelPositions = label ? label.view.positions.slice(label.match.index, label.match.index + label.match[0].length) : [];
+      const labelBox = unionEntryBoxes(info, labelPositions);
+      if (labelBox) {
+        labels.push(labelBox);
+        identity.labels?.push({ kind: 'id', x: labelBox.left * scale, y: labelBox.top * scale,
+          w: (labelBox.right - labelBox.left) * scale, h: heightOf(labelBox) * scale });
+      }
+      const labelIndices = new Set(labelPositions);
+      info.entries.forEach((entry, index) => {
+        if (entry.box && entry.box.right > entry.box.left && heightOf(entry.box) > 0) {
+          glyphs.push({ ...entry, label: labelIndices.has(index), confidence: info.line.confidence });
+        }
+      });
+    }
+
+    const rows = [];
+    for (const glyph of glyphs.sort((a, b) => centerY(a.box) - centerY(b.box))) {
+      const row = rows.findLast(({ anchor }) => aligned(anchor, glyph.box) &&
+        Math.abs(centerY(anchor) - centerY(glyph.box)) <= Math.max(heightOf(anchor), heightOf(glyph.box)) * .35);
+      if (row) row.entries.push(glyph);
+      else rows.push({ anchor: glyph.box, entries: [glyph] });
+    }
+
+    function scanRun(run) {
+      if (run.length !== 10 && run.length !== 9) return;
+      const text = run.map(({ char }) => char).join('');
+      const box = unionEntryBoxes({ entries: run }, run.map((_, i) => i));
+      const height = heightOf(box);
+      const labelled = identity.fromLabel || labels.some(label => {
+        const gap = box.left - label.right;
+        if (aligned(label, box)) return gap >= -height * .14 && gap <= height * 5;
+        return box.top >= label.bottom - height * .1 && box.top - label.bottom <= height * 1.3 &&
+          Math.abs(box.left - label.left) <= height;
+      });
+      const leading = /^[A-Z]/.test(text);
+      const missingFirst = run.length === 9 && !leading;
+      const firstAlternatives = leading ? text[0] : ({ 0: 'O', 1: 'IL', 2: 'Z', 5: 'S', 6: 'G', 8: 'B' }[text[0]] || '');
+      if (run.length === 10 && !firstAlternatives) return;
+      const rawDigits = missingFirst ? text : text.slice(1);
+      const hidden = /[*○●□?]/.test(rawDigits);
+      if (hidden && (!labelled || !leading || (rawDigits.match(/\d/g) || []).length < 2)) return;
+      const digits = [...rawDigits].map(char => digitLookalikes[char] || char).join('').replace(/[*○●□?]/g, '0');
+      if (!/^\d{8,9}$/.test(digits) || (!labelled || run.length === 9) && !/^[1289]/.test(digits)) return;
+      if (!leading && !/^[12]/.test(digits)) return;
+      const replacements = [...rawDigits].filter(char => !/[0-9*○●□?]/.test(char)).length + (!leading && !missingFirst ? 1 : 0);
+      if (replacements > (labelled ? 4 : 2)) return;
+      const checksum = !hidden && run.length === 10 && [...firstAlternatives].some(first => validTaiwanId(first + digits));
+      if (!labelled && (run.length !== 10 || replacements && !checksum)) return;
+
+      if (run.length === 9) {
+        const widths = run.map(({ box }) => box.right - box.left).sort((a, b) => a - b);
+        const steps = run.slice(1).map(({ box }, i) => box.left - run[i].box.left).sort((a, b) => a - b);
+        const step = Math.max(widths[4], Math.min(height * 1.25, steps[4]));
+        if (missingFirst) box.left -= step;
+        else box.right += step;
+      }
+      const confidence = Math.min(...run.map(glyph => glyph.confidence ?? 75));
+      addCandidate('id', { ...box, scale, taiwanId: true }, checksum || labelled ? confidence : Math.min(confidence, 50));
+      if (run.length === 10) identity.complete?.push({ x: box.left * scale, y: box.top * scale,
+        w: (box.right - box.left) * scale, h: height * scale });
+    }
+
+    for (const { entries } of rows) {
+      let run = [];
+      for (const entry of entries.sort((a, b) => a.box.left - b.box.left)) {
+        if (/^[-‐‑–—.·]$/.test(entry.char)) continue;
+        if (entry.label || !/^[A-Z0-9|!*○●□?]$/.test(entry.char)) {
+          scanRun(run);
+          run = [];
+          continue;
+        }
+        const previous = run.at(-1)?.box;
+        if (previous) {
+          const height = Math.max(heightOf(previous), heightOf(entry.box));
+          const gap = entry.box.left - previous.right;
+          if (!aligned(previous, entry.box) || gap > Math.max(7, height * 1.12) || gap < -height * .42) {
+            scanRun(run);
+            run = [];
+          }
+        }
+        run.push(entry);
+      }
+      scanRun(run);
+    }
   }
 
   function likelyChineseName(value, commonSurnames, compoundSurnames) {
@@ -632,7 +716,6 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       address: /(?:通訊地址|戶籍地址|居住地址|聯絡地址|地址|住址|\bADDRESS\b)/i,
       dob: /(?:出生年月日|出生日期|生年月日|生日|\bDATE\s*OF\s*BIRTH\b|\bBIRTH\s*DATE\b|\bBIRTHDAY\b|\bDOB\b)/i
     };
-    const idPattern = /[A-Z][0-9]{9}/g;
     const compoundPattern = compoundSurnames.slice().sort((a, b) => b.length - a.length).join('|');
     const namePattern = new RegExp('(^|[^\\u3400-\\u9fff])((?:' + compoundPattern + '|[' + commonSurnames + '])[\\u3400-\\u9fff*＊○〇●□？?]{1,3})(?=$|[^\\u3400-\\u9fff]|先生|小姐|女士|醫師|性別|出生|生日|身分證|身份證|證號|電話|手機|地址|年齡|男|女)', 'g');
     const headerContext = findHeaderColumnContext(infos, labels, commonSurnames, compoundSurnames, scale);
@@ -678,17 +761,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
         }
       }
 
-      const alphaNumeric = compactText(info, char => /[A-Z0-9]/.test(char));
-      let idMatch;
-      idPattern.lastIndex = 0;
-      while ((idMatch = idPattern.exec(alphaNumeric.text)) !== null) {
-        if (!idGeometryPlausible(info, alphaNumeric, idMatch.index, idMatch.index + idMatch[0].length)) continue;
-        const a=alphaNumeric.positions[idMatch.index], b=alphaNumeric.positions[idMatch.index+9];
-        if (!/^[A-Z][1289]/.test(idMatch[0]) || /[A-Z0-9]/.test(info.text[a-1]||' ') || /[A-Z0-9]/.test(info.text[b+1]||' ') || /[^A-Z0-9\s]/.test(info.text.slice(a,b+1))) continue;
-        const certainty = validTaiwanId(idMatch[0]) ? confidence : Math.min(confidence ?? 50, 50);
-        addCompactRange('id', info, alphaNumeric, idMatch.index, idMatch.index + idMatch[0].length, scale, certainty);
-      }
-      if (idLabel) {
+      if (idLabel && !/身[分份][證証]/.test(idLabel.match[0])) {
         const { valueStart: start, view: idView } = idLabel;
         const end = nextFieldBoundary(idView.text, start);
         const segment = idView.text.slice(start, end);
@@ -798,6 +871,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       ocrCandidates=ocrCandidates.filter(c=>!(c.kind===g.kind && c.y+c.h/2>=g.top && c.y+c.h/2<=g.bottom && c.x<g.right && c.x+c.w>g.left));
       ocrCandidates.push(...g.cells.map(c=>({...c,id:++idCounter})));
     }
+    scanTaiwanIds(infos, scale);
   }
 
 
@@ -875,7 +949,66 @@ function mergeBoxes(boxes) {
   return merged;
 }
 
-async function scanCanvas(native, worker, maxEdge, upscale, rotated = false) {
+function localIdThreshold(canvas) {
+  const { width, height } = canvas;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += pixels.data[(y * width + x) * 4];
+      integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row;
+    }
+  }
+  const radius = Math.max(5, Math.round(height * .13));
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - radius), bottom = Math.min(height, y + radius + 1);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - radius), right = Math.min(width, x + radius + 1);
+      const sum = integral[bottom * stride + right] - integral[top * stride + right]
+        - integral[bottom * stride + left] + integral[top * stride + left];
+      const i = (y * width + x) * 4;
+      const value = pixels.data[i] + 12 < sum / ((bottom - top) * (right - left)) ? 0 : 255;
+      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value;
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
+
+async function scanIdAreas(native, worker, identity) {
+  const results = [];
+  const unresolved = mergeBoxes(identity.labels).filter(label => !identity.complete.some(box =>
+    box.x >= label.x + label.w - label.h * .5 && box.x <= label.x + label.w + label.h * 22 &&
+    Math.abs(box.y + box.h / 2 - label.y - label.h / 2) <= label.h * .72));
+  for (const label of unresolved.slice(0, 2)) {
+    const x = Math.max(0, Math.floor(label.x + label.w + label.h * .1));
+    const y = Math.max(0, Math.floor(label.y - label.h * .85));
+    const w = Math.min(native.width - x, Math.ceil(label.h * 22));
+    const h = Math.min(native.height - y, Math.ceil(label.h * 2.4));
+    if (w <= 0 || h <= 0) continue;
+    const crop = document.createElement('canvas');
+    const factor = Math.min(3, 1450 / Math.max(w, h));
+    crop.width = Math.max(1, Math.round(w * factor));
+    crop.height = Math.max(1, Math.round(h * factor));
+    const ctx = crop.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.filter = 'grayscale(1)';
+    ctx.drawImage(native, x, y, w, h, 0, 0, crop.width, crop.height);
+    localIdThreshold(crop);
+    await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' });
+    const result = await worker.recognize(crop, {}, { blocks: true });
+    const candidates = detect(extractOcrLines(result.data || {}), 1, crop.width, crop.height, null, { fromLabel: true });
+    for (const box of candidates.filter(box => box.kind === 'id')) {
+      results.push({ ...box, x: x + box.x * w / crop.width, y: y + box.y * h / crop.height,
+        w: box.w * w / crop.width, h: box.h * h / crop.height });
+    }
+  }
+  return results;
+}
+
+async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, tryId = true } = {}) {
   const { width, height } = native;
   const scale = Math.min(upscale, maxEdge / Math.max(width, height));
   const grid = rotated ? null : ruledPage(native);
@@ -897,14 +1030,17 @@ async function scanCanvas(native, worker, maxEdge, upscale, rotated = false) {
   grayCtx.drawImage(native, 0, 0, gray.width, gray.height);
 
   const boxes = [];
+  const identity = tryId ? { labels: [], complete: [] } : {};
   const variants = rotated ? [[gray, '11']] : [[gray, '6'], [binary, '11']];
   for (const [canvas, mode] of variants) {
-    await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode, user_defined_dpi: '300' });
+    await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode,
+      tessedit_char_whitelist: '', user_defined_dpi: '300' });
     const result = await worker.recognize(canvas, {}, { blocks: true });
     const lines = extractOcrLines(result.data || {});
     // Each segmentation pass supplies its own reading order and table geometry.
-    boxes.push(...detect(lines, 1 / scale, width, height, grid));
+    boxes.push(...detect(lines, 1 / scale, width, height, grid, identity));
   }
+  if (tryId && identity.labels.length) boxes.push(...await scanIdAreas(native, worker, identity));
   return mergeBoxes(boxes);
 }
 
@@ -922,7 +1058,7 @@ async function scanImage(image, worker, { video = false, renderedPage = false, t
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(image, 0, 0, native.width, native.height);
   const upscale = renderedPage ? 1 : 2;
-  const boxes = await scanCanvas(native, worker, maxEdge, upscale);
+  const boxes = await scanCanvas(native, worker, maxEdge, upscale, { tryId: !video });
   if (!video && tryRotation && !boxes.some(box => (box.confidence ?? 100) >= 60)) {
     const rotated = document.createElement('canvas');
     for (const turn of [1, 3, 2]) {
@@ -935,7 +1071,7 @@ async function scanImage(image, worker, { video = false, renderedPage = false, t
       target.translate(offsetX, offsetY);
       target.rotate(turn * Math.PI / 2);
       target.drawImage(native, 0, 0);
-      const candidates = await scanCanvas(rotated, worker, maxEdge, upscale, true);
+      const candidates = await scanCanvas(rotated, worker, maxEdge, upscale, { rotated: true });
       for (const box of candidates) {
         const { x, y, w, h } = box;
         if (turn === 1) boxes.push({ ...box, x: y, y: native.height - x - w, w: h, h: w });
