@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the local Python desktop shell for Privacy Tool v42.3."""
+"""Start the local Python desktop shell for Privacy Tool v42.4."""
 from __future__ import annotations
 
 import os
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 _installed_root = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "PrivacyTool"
 _in_slot = ROOT.parent == _installed_root / "versions" and re.fullmatch(r"build-[a-f0-9]{32}", ROOT.name)
 PORT_FILE = (_installed_root if _in_slot else ROOT) / "privacy-tool-port.txt"
-APP_VERSION = "v42.3"
+APP_VERSION = "v42.4"
 GITHUB_OWNER = "mathersky"
 GITHUB_REPOSITORY = "Privacy-Tool"
 GITHUB_LATEST_RELEASE = "https://api.github.com/repos/{}/{}/releases/latest".format(
