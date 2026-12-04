@@ -5,10 +5,13 @@ function ruledPage(canvas) {
   const {width:w, height:h} = canvas;
   const pixels = canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h);
   const ink = new Uint8Array(w*h);
+  let inkCount = 0;
   for (let i=0;i<ink.length;i++) {
     const k=i*4;
     ink[i] = pixels.data[k]*.299+pixels.data[k+1]*.587+pixels.data[k+2]*.114 < 195;
+    inkCount += ink[i];
   }
+  if (inkCount > ink.length * .55) return { ruled: false, cleaned: () => canvas, column: () => null };
   let horizontal=[],vertical=[];
   function runs(outer,inner,step,isRow,list,minimum) {
     for(let i=0;i<outer;i++){
@@ -67,9 +70,9 @@ function ruledPage(canvas) {
       if(row.at-last<=2){last=row.at;continue;}
       if(row.at>Math.min(left.hi,right.hi)+2 || row.at-last>Math.max(65,(base.at-top.at)*3))break;
       const inside=infos.some(info=>info.entries.some((e,i)=>{
-        if(!e.box||!/[小合總備]/.test(e.char))return false;
+        if(!e.box)return false;
         const cx=(e.box.left+e.box.right)*scale/2,cy=(e.box.top+e.box.bottom)*scale/2;
-        return cx>=leftEdge && cx<=rightEdge && cy>last && cy<row.at && /^(?:小計|合計|總計|備註)/.test(info.entries.slice(i,i+5).map(a=>a.char).join('').replace(/\s/g,''));
+        return cx>=leftEdge && cx<=rightEdge && cy>last && cy<row.at && /^(?:小計|合計|總計|備註|姓名|病人姓名|手機|電話|身[分份]證|出生|生日|地址)/.test(info.entries.slice(i,i+8).map(a=>a.char).join('').replace(/\s/g,''));
       }));
       if(inside)break;
       let x0=w,y0=h,x1=-1,y1=-1,n=0;
@@ -243,7 +246,19 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       : '';
     const atLineStart = match.index === 0;
     const chineseLabel = /[\u3400-\u9fff]/.test(match[0]);
-    if (atLineStart && (chineseLabel || /\s/.test(gap))) return { match, valueStart };
+    if (atLineStart && (chineseLabel || /\s/.test(gap) || /\s/.test(trailing[0]))) {
+      while (/\s/.test(view.text[valueStart] || '')) valueStart++;
+      return { match, valueStart };
+    }
+    return null;
+  }
+
+  function fieldView(info, compact, raw, pattern) {
+    const rawLabel = findQualifiedLabel(info, raw, pattern);
+    if (rawLabel && /^[A-Z]/.test(rawLabel.match[0])) return { ...rawLabel, view: raw };
+    const compactLabel = findQualifiedLabel(info, compact, pattern);
+    if (compactLabel) return { ...compactLabel, view: compact };
+    if (rawLabel) return { ...rawLabel, view: raw };
     return null;
   }
 
@@ -254,7 +269,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
   }
 
   function nextFieldBoundary(text, from) {
-    const labels = /(?:受檢者姓名|家屬姓名|承辦人|申請人|負責人|人名|病患姓名|患者姓名|個案姓名|通訊地址|戶籍地址|居住地址|聯絡地址|出生年月日|出生日期|生年月日|身分證字號|身份證字號|身分證號碼|身份證號碼|行動電話|聯絡電話|手機號碼|電話號碼|病歷號|掛號號|姓名|名字|病患|患者|病人|受檢者|身分證|身份證|統一編號|個人證號|證號|手提電話|市話|電話|手機|地址|住址|生日|年齡|年紀|性別|號碼|用途|檢查日期|疫苗廠牌|\bNAME\b|\bPATIENT\b|\bID(?:\s*(?:NO|NUMBER))?\b|\bPHONE\b|\bMOBILE\b|\bTEL\b|\bADDRESS\b|\bDOB\b|\bDATE\s*OF\s*BIRTH\b)/ig;
+    const labels = /(?:受檢者姓名|家屬姓名|承辦人|申請人|負責人|人名|病患姓名|患者姓名|病人姓名|個案姓名|監護人姓名|通訊地址|戶籍地址|居住地址|聯絡地址|出生年月日|出生日期|生年月日|身分證字號|身份證字號|身分證號碼|身份證號碼|行動電話|聯絡電話|手機號碼|電話號碼|病歷號|掛號號|姓名|名字|病患|患者|病人|受檢者|身分證|身份證|居留證|統一編號|個人證號|證號|手提電話|市話|電話|手機|地址|住址|生日|年齡|年紀|性別|號碼|用途|檢查日期|疫苗廠牌|\bNAME\b|\bPATIENT\b|\bMRN\b|\bID(?:\s*(?:NO|NUMBER))?\b|\bPHONE\b|\bMOBILE\b|\bTEL\b|\bADDRESS\b|\bDOB\b|\bDATE\s*OF\s*BIRTH\b|\b(?:ISSUE|PRINT|VISIT|EXPIR(?:Y|ATION))\s+DATE\b)/ig;
     let best = text.length;
     let match;
     while ((match = labels.exec(text)) !== null) {
@@ -270,7 +285,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       const box = info.entries[i] && info.entries[i].box;
       if (box) digitBoxes.push(box);
     }
-    if (digitBoxes.length < 9) return false;
+    if (digitBoxes.length < 8) return false;
     for (let i = 1; i < digitBoxes.length; i++) {
       const previous = digitBoxes[i - 1];
       const current = digitBoxes[i];
@@ -341,7 +356,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
 
   function validTaiwanId(value) {
     const normalized = String(value || '').toUpperCase();
-    if (!/^[A-Z][12]\d{8}$/.test(normalized)) return false;
+    if (!/^[A-Z][1289]\d{8}$/.test(normalized)) return false;
     const codes = { A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17, I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23, Q: 24, R: 25, S: 26, T: 27, U: 28, V: 29, W: 32, X: 30, Y: 31, Z: 33 };
     const code = codes[normalized[0]];
     const weights = [8, 7, 6, 5, 4, 3, 2, 1];
@@ -369,7 +384,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     if (requireKnownSurname) return null;
     const chinese = /^[\u3400-\u9fff*＊○〇●□？?]{2,5}/.exec(source);
     if (chinese) return chinese;
-    const latin = /^[A-Z][A-Z.'’-]{1,35}/.exec(source);
+    const latin = /^[A-Z][A-Z.'’-]{1,35}(?: +[A-Z][A-Z.'’-]{0,34}){0,4}/.exec(source);
     return latin || null;
   }
 
@@ -438,12 +453,20 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     const height = Math.max(10, box.bottom - box.top);
     let best = null;
     let bestGap = Infinity;
-    for (let i = index + 1; i < lines.length; i++) {
+    for (let i = 0; i < lines.length; i++) {
+      if (i === index) continue;
       const next = lines[i];
       if (!next.box || !next.text.trim()) continue;
       const gap = next.box.top - box.bottom;
       const nextHeight = Math.max(10, next.box.bottom - next.box.top);
-      if (gap > Math.max(height, nextHeight) * 1.8) break;
+      const hGap = next.box.left - box.right;
+      const overlap = Math.min(box.bottom, next.box.bottom) - Math.max(box.top, next.box.top);
+      if (hGap >= -height * .2 && hGap <= height * 3 && overlap >= Math.min(height, nextHeight) * .5) {
+        const distance = hGap / Math.max(1, height) - 4;
+        if (distance < bestGap) { best = next; bestGap = distance; }
+        continue;
+      }
+      if (gap > Math.max(height, nextHeight) * 1.8) continue;
       if (gap < -height * .2) continue;
       const leftDistance = Math.abs(next.box.left - box.left);
       if (leftDistance > Math.max(80, image.naturalWidth * .22)) continue;
@@ -600,11 +623,11 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     ocrCandidates = [];
     idCounter = 0;
     const infos = (lines || []).map(makeLineInfo);
-    const commonSurnames = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余盧梁趙顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁卓阮馬董藍石紀姚連馮歐程湯官申嚴鄺鄔殷詹焦牛萬龔巫白田滕覃';
+    const commonSurnames = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余盧梁趙顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁卓阮馬董藍石紀姚連馮歐程湯官申嚴鄺鄔殷詹焦牛萬龔巫白田滕覃溫邵錢汪金熊鄒任';
     const compoundSurnames = ['歐陽', '司馬', '諸葛', '上官', '夏侯', '東方', '皇甫', '尉遲', '公孫', '令狐', '慕容', '司徒', '司空'];
     const labels = {
-      name: /(?:受檢者姓名|家屬姓名|承辦人|申請人|負責人|人名|病患姓名|患者姓名|個案姓名|姓名|名字|病患|患者|病人|受檢者|聯絡人|\bNAME\b|\bPATIENT\b)/i,
-      id: /(?:身分證字號|身份證字號|身分證號碼?|身份證號碼?|身分證|身份證|統一編號|個人證號|證號|\bID(?:\s*(?:NO|NUMBER))?\b)/i,
+      name: /(?:受檢者姓名|家屬姓名|病患姓名|患者姓名|病人姓名|個案姓名|民眾姓名|聯絡人(?:姓名)?|監護人(?:姓名)?|代理人(?:姓名)?|承辦人(?:姓名)?|申請人(?:姓名)?|負責人(?:姓名)?|人名|姓名|名字|病患|患者|病人|受檢者|\bNAME\b|\bPATIENT\b)/i,
+      id: /(?:身分證字號|身份證字號|身分證號碼?|身份證號碼?|身分證|身份證|居留證(?:號碼|號)?|統一編號|個人證號|病歷(?:號碼|號)|掛號號碼?|證號|\b(?:MRN|ID(?:\s*(?:NO\.?|NUMBER))?)\b)/i,
       phone: /(?:行動電話|手機號碼?|手機|手提電話|聯絡電話|市話|電話號碼?|電話|\bPHONE\b|\bMOBILE\b|\bTEL\b)/i,
       address: /(?:通訊地址|戶籍地址|居住地址|聯絡地址|地址|住址|\bADDRESS\b)/i,
       dob: /(?:出生年月日|出生日期|生年月日|生日|\bDATE\s*OF\s*BIRTH\b|\bBIRTH\s*DATE\b|\bBIRTHDAY\b|\bDOB\b)/i
@@ -632,22 +655,23 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       const view = compactText(info, char => !/\s/.test(char));
       const rawView = { text: info.text, positions: info.entries.map((_, charIndex) => charIndex) };
       const isHeaderLine = Boolean(headerContext && headerContext.headerInfoIndices.has(index));
-      const nameLabel = findQualifiedLabel(info, view, labels.name);
-      const idLabel = findQualifiedLabel(info, view, labels.id);
-      const dobLabel = findQualifiedLabel(info, view, labels.dob);
-      const phoneLabel = findQualifiedLabel(info, view, labels.phone);
+      const nameLabel = fieldView(info, view, rawView, labels.name);
+      const idLabel = fieldView(info, view, rawView, labels.id);
+      const dobLabel = fieldView(info, view, rawView, labels.dob);
+      const phoneLabel = fieldView(info, view, rawView, labels.phone);
       if (nameLabel) {
-        const start = nameLabel.valueStart;
-        const end = nextFieldBoundary(view.text, start);
-        const segment = view.text.slice(start, end);
+        const { valueStart: start, view: nameView } = nameLabel;
+        const end = nextFieldBoundary(nameView.text, start);
+        const segment = nameView.text.slice(start, end);
         const value = findNameValue(segment, commonSurnames, compoundSurnames);
-        if (value) addViewRange('name', info, view, start, start + value[0].length, scale, confidence);
+        if (value) addViewRange('name', info, nameView, start, start + value[0].length, scale, confidence);
       
         else if (!isHeaderLine) {
           const next = candidateNeighbor(infos, index);
           if (next) {
-            const nextView = compactText(next, char => !/\s/.test(char));
-            const nextName = findNameValue(nextView.text, commonSurnames, compoundSurnames, true);
+            const latinLabel = /^[A-Z]/.test(nameLabel.match[0]);
+            const nextView = latinLabel ? { text: next.text, positions: next.entries.map((_, i) => i) } : compactText(next, char => !/\s/.test(char));
+            const nextName = findNameValue(nextView.text, commonSurnames, compoundSurnames, !latinLabel);
             if (nextName) addViewRange('name', next, nextView, 0, nextName[0].length, scale, next.line.confidence);
           }
         }
@@ -655,44 +679,43 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
 
       const alphaNumeric = compactText(info, char => /[A-Z0-9]/.test(char));
       let idMatch;
-      let foundId = false;
       idPattern.lastIndex = 0;
       while ((idMatch = idPattern.exec(alphaNumeric.text)) !== null) {
         if (!idGeometryPlausible(info, alphaNumeric, idMatch.index, idMatch.index + idMatch[0].length)) continue;
         const a=alphaNumeric.positions[idMatch.index], b=alphaNumeric.positions[idMatch.index+9];
-        if (!idLabel && (/[A-Z0-9]/.test(info.text[a-1]||' ') || /[A-Z0-9]/.test(info.text[b+1]||' ') || /[^A-Z0-9\s]/.test(info.text.slice(a,b+1)))) continue;
-        foundId = true;
-        addCompactRange('id', info, alphaNumeric, idMatch.index, idMatch.index + idMatch[0].length, scale, confidence);
+        if (!/^[A-Z][1289]/.test(idMatch[0]) || /[A-Z0-9]/.test(info.text[a-1]||' ') || /[A-Z0-9]/.test(info.text[b+1]||' ') || /[^A-Z0-9\s]/.test(info.text.slice(a,b+1))) continue;
+        const certainty = validTaiwanId(idMatch[0]) ? confidence : Math.min(confidence ?? 50, 50);
+        addCompactRange('id', info, alphaNumeric, idMatch.index, idMatch.index + idMatch[0].length, scale, certainty);
       }
-      if (idLabel && !foundId) {
-        const start = idLabel.valueStart;
-        const end = nextFieldBoundary(view.text, start);
-        const segment = view.text.slice(start, end);
-        const value = /[A-Z][0-9]{9}|[A-Z0-9]{8,14}/i.exec(segment);
-        if (value) addViewRange('id', info, view, start + value.index, start + value.index + value[0].length, scale, confidence);
-        else {
+      if (idLabel) {
+        const { valueStart: start, view: idView } = idLabel;
+        const end = nextFieldBoundary(idView.text, start);
+        const segment = idView.text.slice(start, end);
+        const record = /^(?:MRN|病歷|掛號)/i.test(idLabel.match[0]);
+        const pattern = record ? /^(?:[A-Z]{1,4}[ -]?)?[0-9OIL](?:\s*-?\s*[0-9OIL]){2,19}(?![A-Z0-9])/i : /^(?:[A-Z](?: ?\d){9}|[A-Z0-9*＊○](?:[ -]?[A-Z0-9*＊○]){3,17})(?![A-Z0-9*＊○])/i;
+        const value = pattern.exec(segment);
+        if (value && /[0-9*＊○]/.test(value[0])) addViewRange('id', info, idView, start, start + value[0].length, scale, confidence);
+        else if (!isHeaderLine && !segment.trim()) {
           const next = candidateNeighbor(infos, index);
           if (next) {
-            const nextAlphaNumeric = compactText(next, char => /[A-Z0-9]/.test(char));
-            const nextId = /[A-Z][0-9]{9}/i.exec(nextAlphaNumeric.text) || /[A-Z0-9]{8,14}/i.exec(nextAlphaNumeric.text);
-            if (nextId) addCompactRange('id', next, nextAlphaNumeric, nextId.index, nextId.index + nextId[0].length, scale, next.line.confidence);
+            const nextId = pattern.exec(next.text);
+            if (nextId && /[0-9*＊○]/.test(nextId[0])) addEntryIndices('id', next, next.entries.slice(0, nextId[0].length).map((_, i) => i), scale, next.line.confidence);
           }
-          if (/^[A-Z0-9*＊○]{4,12}$/.test(view.text.slice(start,end))) addViewRange('id', info, view, start, end, scale, confidence);
         }
       }
 
-      const phoneMatches = isHeaderLine || (headerKinds.has('phone') && !phoneLabel) ? [] : findPhoneMatches(info);
+      const phoneMatches = isHeaderLine ? [] : findPhoneMatches(info);
       const foundPhone = phoneMatches.length > 0;
       for (const phoneMatch of phoneMatches) {
         addViewRange('phone', info, rawView, phoneMatch.start, phoneMatch.end, scale, confidence);
       }
 
-      const addressLabel = findQualifiedLabel(info, view, labels.address);
+      const addressLabel = fieldView(info, view, rawView, labels.address);
       if (addressLabel) {
-        const start = addressLabel.valueStart;
-        const end = nextFieldBoundary(view.text, start);
-        const candidate = findAddressCandidate(view.text.slice(start, end), true);
-        if (candidate) addViewRange('address', info, view, start + candidate.start, start + candidate.end, scale, confidence);
+        const { valueStart: start, view: addressView } = addressLabel;
+        const end = nextFieldBoundary(addressView.text, start);
+        const candidate = findAddressCandidate(addressView.text.slice(start, end), true);
+        if (candidate) addViewRange('address', info, addressView, start + candidate.start, start + candidate.end, scale, confidence);
         else {
           const next = candidateNeighbor(infos, index);
           if (next) {
@@ -708,10 +731,10 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       }
 
       if (dobLabel) {
-        const start = dobLabel.valueStart;
-        const end = nextFieldBoundary(view.text, start);
-        const date = findDateCandidate(view.text.slice(start, end), true);
-        if (date) addViewRange('dob', info, view, start + date.start, start + date.end, scale, confidence);
+        const { valueStart: start, view: dobView } = dobLabel;
+        const end = nextFieldBoundary(dobView.text, start);
+        const date = findDateCandidate(dobView.text.slice(start, end), true);
+        if (date) addViewRange('dob', info, dobView, start + date.start, start + date.end, scale, confidence);
         else if (!isHeaderLine) {
           const next = candidateNeighbor(infos, index);
           if (next) {
@@ -732,9 +755,6 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
             addViewRange('phone', next, nextRawView, nextPhone.start, nextPhone.end, scale, next.line.confidence);
           }
         }
-        const start = phoneLabel.valueStart;
-        const end = nextFieldBoundary(view.text, start);
-
       }
 
       let nameMatch;
@@ -751,6 +771,8 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       if (!headerKinds.has('dob') || dobLabel) {
         const fuzzyDates = findDateCandidates(info.text, /民國/.test(info.text));
         for (const fuzzyDate of fuzzyDates) {
+          const prefix = info.text.slice(0, fuzzyDate.start);
+          if (/(?:檢\s*查\s*日\s*期|就\s*診\s*日\s*期|發\s*行\s*日\s*期|列\s*印\s*日\s*期|到\s*期\s*日|(?:ISSUE|PRINT|VISIT|EXPIR(?:Y|ATION))\s+DATE)\s*[:=]?\s*(?:民國\s*)?$/i.test(prefix)) continue;
           if (dateGeometryPlausible(info, rawView, fuzzyDate.start, fuzzyDate.end)) {
             addViewRange('dob', info, rawView, fuzzyDate.start, fuzzyDate.end, scale, confidence);
           }
@@ -759,7 +781,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
 
       if (headerContext && (info.box.top + info.box.bottom) / 2 > headerContext.headerBottom && !isHeaderLine) {
         for (const column of headerContext.columns) {
-          if(grids.some(g=>g.kind===column.kind)) continue;
+          if(grids.some(g=>g.kind===column.kind && info.box.top*scale>=g.top && info.box.bottom*scale<=g.bottom)) continue;
           const cellIndices = [];
           info.entries.forEach((entry, entryIndex) => {
             if (/\s/.test(entry.char) || !entry.box) return;
@@ -816,71 +838,118 @@ function thresholdOcrPixels(pixels) {
       threshold = level;
     }
   }
+  const darkBackground = histogram.subarray(0, threshold + 1).reduce((sum, count) => sum + count, 0) > pixelCount * .65;
   for (let i = 0; i < pixelCount; i++) {
     const offset = i * 4;
-    const intensity = pixels[offset] * .299 + pixels[offset + 1] * .587 + pixels[offset + 2] * .114;
-    const value = intensity <= threshold ? 0 : 255;
+    const intensity = Math.round(pixels[offset] * .299 + pixels[offset + 1] * .587 + pixels[offset + 2] * .114);
+    const value = (intensity <= threshold) === darkBackground ? 255 : 0;
     pixels[offset] = value;
     pixels[offset + 1] = value;
     pixels[offset + 2] = value;
   }
-  return threshold;
+  return darkBackground;
 }
 
-async function recognizeOcrVariants(worker, variants) {
-  const lines = [];
-  let successes = 0;
-  let firstError = null;
-  for (const variant of variants) {
-    try {
-      await worker.setParameters({
-        preserve_interword_spaces: '1',
-        tessedit_pageseg_mode: variant.pageSegMode,
-        user_defined_dpi: '300'
-      });
-      const result = await worker.recognize(variant.canvas, {}, { blocks: true });
-      successes++;
-      lines.push(...extractOcrLines(result && result.data ? result.data : {}));
-    } catch (error) {
-      if (!firstError) firstError = error;
+function mergeBoxes(boxes) {
+  const merged = [];
+  for (const box of boxes) {
+    const hit = merged.find(other => {
+      if (box.kind !== other.kind) return false;
+      const w = Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x));
+      const h = Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y));
+      return w * h >= Math.min(box.w * box.h, other.w * other.h) * .58;
+    });
+    if (!hit) {
+      merged.push({ ...box, id: merged.length + 1 });
+      continue;
+    }
+    const right = Math.max(hit.x + hit.w, box.x + box.w);
+    const bottom = Math.max(hit.y + hit.h, box.y + box.h);
+    hit.x = Math.min(hit.x, box.x);
+    hit.y = Math.min(hit.y, box.y);
+    hit.w = right - hit.x;
+    hit.h = bottom - hit.y;
+    if (Number.isFinite(box.confidence)) hit.confidence = Math.max(hit.confidence ?? 0, box.confidence);
+  }
+  return merged;
+}
+
+async function scanCanvas(native, worker, maxEdge, upscale, rotated = false) {
+  const { width, height } = native;
+  const scale = Math.min(upscale, maxEdge / Math.max(width, height));
+  const grid = rotated ? null : ruledPage(native);
+  const cleaned = grid ? grid.cleaned() : native;
+  const gray = document.createElement('canvas');
+  gray.width = Math.max(1, Math.round(width * scale));
+  gray.height = Math.max(1, Math.round(height * scale));
+  const binary = document.createElement('canvas');
+  binary.width = gray.width;
+  binary.height = gray.height;
+  const thresholdCtx = binary.getContext('2d', { willReadFrequently: true });
+  thresholdCtx.drawImage(cleaned, 0, 0, binary.width, binary.height);
+  const pixels = thresholdCtx.getImageData(0, 0, binary.width, binary.height);
+  const inverted = thresholdOcrPixels(pixels.data);
+  thresholdCtx.putImageData(pixels, 0, 0);
+  const grayCtx = gray.getContext('2d');
+  grayCtx.imageSmoothingQuality = 'high';
+  grayCtx.filter = `grayscale(1) contrast(1.16)${inverted ? ' invert(1)' : ''}`;
+  grayCtx.drawImage(native, 0, 0, gray.width, gray.height);
+
+  const boxes = [];
+  for (const [canvas, mode] of [[gray, '6'], [binary, '11']]) {
+    await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode, user_defined_dpi: '300' });
+    const result = await worker.recognize(canvas, {}, { blocks: true });
+    const lines = extractOcrLines(result.data || {});
+    // Each segmentation pass supplies its own reading order and table geometry.
+    boxes.push(...detect(lines, 1 / scale, width, height, grid));
+  }
+  return mergeBoxes(boxes);
+}
+
+async function scan(image, worker, { video = false, renderedPage = false } = {}) {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const native = document.createElement('canvas');
+  const maxEdge = video ? 2800 : 3600;
+  const nativeScale = Math.min(1, maxEdge / Math.max(width, height));
+  native.width = Math.max(1, Math.round(width * nativeScale));
+  native.height = Math.max(1, Math.round(height * nativeScale));
+  const ctx = native.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, native.width, native.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, native.width, native.height);
+  const upscale = renderedPage ? 1 : 2;
+  const boxes = await scanCanvas(native, worker, maxEdge, upscale);
+  if (!video && !boxes.some(box => (box.confidence ?? 100) >= 60)) {
+    const rotated = document.createElement('canvas');
+    for (const turn of [1, 3, 2]) {
+      const sideways = turn !== 2;
+      rotated.width = sideways ? native.height : native.width;
+      rotated.height = sideways ? native.width : native.height;
+      const target = rotated.getContext('2d', { willReadFrequently: true });
+      const offsetX = turn === 1 ? native.height : turn === 2 ? native.width : 0;
+      const offsetY = turn === 3 ? native.width : turn === 2 ? native.height : 0;
+      target.translate(offsetX, offsetY);
+      target.rotate(turn * Math.PI / 2);
+      target.drawImage(native, 0, 0);
+      const candidates = await scanCanvas(rotated, worker, maxEdge, upscale, true);
+      for (const box of candidates) {
+        const { x, y, w, h } = box;
+        if (turn === 1) boxes.push({ ...box, x: y, y: native.height - x - w, w: h, h: w });
+        if (turn === 3) boxes.push({ ...box, x: native.width - y - h, y: x, w: h, h: w });
+        if (turn === 2) boxes.push({ ...box, x: native.width - x - w, y: native.height - y - h });
+      }
+      if (candidates.some(box => (box.confidence ?? 100) >= 60)) break;
     }
   }
-  if (!successes && firstError) throw firstError;
-  return lines;
-}
-
-async function scan(image,worker,renderScale=1) {
-  const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
-  const native=document.createElement('canvas'); native.width=width;native.height=height;
-  const nc=native.getContext('2d',{willReadFrequently:true});nc.fillStyle='white';nc.fillRect(0,0,width,height);nc.drawImage(image,0,0);
-  const grid=ruledPage(native);
-const maxEdge = 2800;
-const scale = Math.min(2/Math.max(1,renderScale), maxEdge / Math.max(width, height));
-const ocrCanvas = document.createElement('canvas');
-ocrCanvas.width = Math.max(1, Math.round(width * scale));
-ocrCanvas.height = Math.max(1, Math.round(height * scale));
-const octx = ocrCanvas.getContext('2d');
-octx.imageSmoothingEnabled = true;
-octx.imageSmoothingQuality = 'high';
-octx.filter = 'grayscale(1) contrast(1.16)';
-octx.drawImage(native, 0, 0, ocrCanvas.width, ocrCanvas.height);
-const thresholdCanvas = document.createElement('canvas');
-thresholdCanvas.width = ocrCanvas.width;
-thresholdCanvas.height = ocrCanvas.height;
-const thresholdCtx = thresholdCanvas.getContext('2d', { willReadFrequently: true });
-const cleaned=grid.cleaned();
-thresholdCtx.drawImage(cleaned, 0, 0, thresholdCanvas.width,thresholdCanvas.height);
-const thresholdImage = thresholdCtx.getImageData(0, 0, thresholdCanvas.width, thresholdCanvas.height);
-thresholdOcrPixels(thresholdImage.data);
-thresholdCtx.putImageData(thresholdImage, 0, 0);
-
-  if(grid.ruled){octx.fillStyle='white';octx.fillRect(0,0,ocrCanvas.width,ocrCanvas.height);octx.drawImage(cleaned,0,0,ocrCanvas.width,ocrCanvas.height);}
-  const lines=await recognizeOcrVariants(worker,[{canvas:ocrCanvas,pageSegMode:'6'},{canvas:thresholdCanvas,pageSegMode:'11'}]);
-  return {privacyBoxes:detect(lines,1/scale,width,height,grid)};
+  const sx = width / native.width;
+  const sy = height / native.height;
+  return { privacyBoxes: mergeBoxes(boxes).map(box => ({ ...box, x: box.x * sx, y: box.y * sy, w: box.w * sx, h: box.h * sy })) };
 }
 function worker(logger=()=>{}) {
   const local=name=>new URL('vendor/'+name,location.href).href;
   return Tesseract.createWorker(['chi_tra','eng'],1,{workerPath:local('worker.min.js'),corePath:local('tesseract-core-lstm.wasm.js'),langPath:local(''),workerBlobURL:false,logger});
 }
-window.PrivacyOCR={scan,worker,detect,ruledPage};
+window.PrivacyOCR={scan,worker,detect,ruledPage,mergeBoxes};
 })();

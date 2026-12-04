@@ -343,7 +343,7 @@
       </aside>
     </div>
   </main>
-  <footer class="shell">隱私工具 v42.1 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
+  <footer class="shell">隱私工具 v42.2 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
 
   <script>
     (() => {
@@ -796,7 +796,7 @@
             ocrComplete = true;
             lastOcrError = false;
             progressBar.style.width = '100%';
-            progressCaption.textContent = `雙影像辨識完成 · 共找到 ${masks.length} 個待檢查遮蔽區`;
+            progressCaption.textContent = `辨識完成 · 共找到 ${masks.length} 個待檢查遮蔽區`;
             setStatus(masks.length ? '辨識完成，請檢查每個遮蔽框' : '辨識完成，未找到候選區；請檢查並視需要手動補框', masks.length ? 'ready' : '');
           } finally {
             await worker.terminate();

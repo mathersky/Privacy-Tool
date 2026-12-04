@@ -43,7 +43,7 @@ function Test-InstalledBuild([string]$Build, $Manifest) {
     if (-not $Build) { return $false }
     Assert-PlainPath $Build
     $stamp = Join-Path $Build 'setup-build.txt'
-    if (-not [IO.File]::Exists($stamp) -or [IO.File]::ReadAllText($stamp).Trim() -ne '42.1') { return $false }
+    if (-not [IO.File]::Exists($stamp) -or [IO.File]::ReadAllText($stamp).Trim() -ne '42.2') { return $false }
     foreach ($entry in $Manifest) {
         $path = Join-Path $Build $entry.path
         if (-not [IO.File]::Exists($path) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $entry.sha256) { return $false }
@@ -119,7 +119,7 @@ function New-PrivacyShortcut([string]$Path,[string]$Pythonw,[string]$Launcher,[s
     $link.TargetPath = $Pythonw
     $link.Arguments = '"' + $Launcher + '"'
     $link.WorkingDirectory = $Build
-    $link.Description = '隱私工具 v42.1 Python 桌面版'
+    $link.Description = '隱私工具 v42.2 Python 桌面版'
     $link.IconLocation = $Icon + ',0'
     $link.WindowStyle = 1
     $link.Save()
@@ -211,7 +211,7 @@ function Invoke-SetupWorker {
             }
             Copy-Item -LiteralPath $requirements -Destination (Join-Path $build 'requirements.txt')
             Copy-Item -LiteralPath (Join-Path $packageRoot 'Terms of Use.txt') -Destination $build
-            [IO.File]::WriteAllText((Join-Path $build 'setup-build.txt'),'42.1',[Text.Encoding]::ASCII)
+            [IO.File]::WriteAllText((Join-Path $build 'setup-build.txt'),'42.2',[Text.Encoding]::ASCII)
         } catch {
             $failure = $_
             # Only discard the fresh, unpublished directory of this attempt.
@@ -222,7 +222,7 @@ function Invoke-SetupWorker {
             } catch { Write-SetupLog ('暫時無法清理未啟用的版本：' + $build) }
             throw $failure
         }
-    } else { Write-SetupLog '既有 V42.1 通過完整性與啟動檢查，沿用此版本。' }
+    } else { Write-SetupLog '既有 V42.2 通過完整性與啟動檢查，沿用此版本。' }
     Write-SetupLog '正在切換新版捷徑。'
     $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
     if ($TestMode) { $desktop = Join-Path $env:TEMP 'PrivacyTool-Test-Desktop' }
@@ -266,7 +266,7 @@ try {
     if (Test-Path -LiteralPath $iconPath) { $form.Icon = New-Object System.Drawing.Icon($iconPath) }
 
     $title = New-Object System.Windows.Forms.Label
-    $title.Text = '隱私工具 v42.1'
+    $title.Text = '隱私工具 v42.2'
     $title.Font = New-Object System.Drawing.Font('Microsoft JhengHei UI', 16, [System.Drawing.FontStyle]::Bold)
     $title.Location = New-Object System.Drawing.Point(28, 24)
     $title.Size = New-Object System.Drawing.Size(600, 36)

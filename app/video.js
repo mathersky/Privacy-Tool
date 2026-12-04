@@ -31,7 +31,8 @@
   new ResizeObserver(fit).observe(viewer);
   function boxes(s,i){
     const kinds=new Set(Array.from(el('vKinds').querySelectorAll(':checked'),c=>c.value));
-    return [...s.frames[i].auto.filter(b=>kinds.has(b.kind)),...manualAt(s,i)];
+    const frame=s.frames[i];
+    return [...frame.auto,...(frame.inferred||[])].filter(b=>kinds.has(b.kind)).concat(manualAt(s,i));
   }
   function paint(c,source,regions){
     c.drawImage(source,0,0);
@@ -46,7 +47,8 @@
     if(draft){ctx.strokeStyle='#ffad2b';ctx.lineWidth=Math.max(2,canvas.width/600);ctx.strokeRect(draft.x,draft.y,draft.w,draft.h);}
     seek.value=s.index;
     el('vPosition').textContent='第 '+(s.index+1)+' / '+s.frames.length+' 幀 · '+(s.frames[s.index].t-s.frames[0].t).toFixed(3)+' 秒';
-    el('vCount').textContent=regions.length+' 個遮蔽區（手動 '+manualAt(s,s.index).length+'）';fit();controls();
+    const added=(s.frames[s.index].inferred||[]).filter(box=>[...el('vKinds').querySelectorAll(':checked')].some(input=>input.value===box.kind)).length;
+    el('vCount').textContent=regions.length+' 個遮蔽區（相鄰影格補框 '+added+' · 手動 '+manualAt(s,s.index).length+'）';fit();controls();
   }
   async function show(index){
     const s=session;if(!s?.ready||s.exporting)return;
@@ -65,6 +67,43 @@
     const x=new Uint32Array(a.buffer,a.byteOffset,a.length/4), y=new Uint32Array(b.buffer,b.byteOffset,b.length/4);
     for(let i=0;i<x.length;i++)if(x[i]!==y[i])return false;
     return true;
+  }
+  function frameSignature(pixels, width, height) {
+    const signature = new Float32Array(16 * 9);
+    for (let row = 0; row < 9; row++) for (let col = 0; col < 16; col++) {
+      let sum = 0;
+      for (const dy of [.25, .75]) for (const dx of [.25, .75]) {
+        const i = 4 * (Math.floor((row + dy) * height / 9) * width + Math.floor((col + dx) * width / 16));
+        sum += .299 * pixels[i] + .587 * pixels[i + 1] + .114 * pixels[i + 2];
+      }
+      signature[row * 16 + col] = sum / 4;
+    }
+    return signature;
+  }
+  function sameScene(a, b) {
+    const distance = a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
+    return distance < 12;
+  }
+  function aligned(a, b) {
+    if (a.kind !== b.kind) return false;
+    const w = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+    const h = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    return w * h >= .55 * Math.max(a.w * a.h, b.w * b.h);
+  }
+  function fillFrameGap(before, current, after) {
+    if (after.t - before.t > .25 || !sameScene(before.signature, current.signature) || !sameScene(current.signature, after.signature)) return;
+    const extra = [];
+    for (const first of before.auto) {
+      const last = after.auto.find(box => aligned(first, box));
+      if (!last) continue;
+      const x = Math.min(first.x, last.x), y = Math.min(first.y, last.y);
+      const w = Math.max(first.x + first.w, last.x + last.w) - x;
+      const h = Math.max(first.y + first.h, last.y + last.h) - y;
+      const candidate = { ...first, x, y, w, h };
+      // Require two original OCR hits. Inferred boxes never seed another frame.
+      if (!current.auto.some(box => aligned(candidate, box) && box.x <= x && box.y <= y && box.x + box.w >= x + w && box.y + box.h >= y + h)) extra.push(candidate);
+    }
+    current.inferred = extra;
   }
   function close(s){
     if(!s)return;
@@ -94,13 +133,16 @@
         last=frame.timestamp;
         const img=frame.canvas, pixels=img.getContext('2d').getImageData(0,0,img.width,img.height).data;
         status.textContent='正在逐幀辨識：第 '+(s.frames.length+1)+' 幀 · '+frame.timestamp.toFixed(2)+' / '+duration.toFixed(2)+' 秒';
-        if(!equal(previous,pixels))auto=(await PrivacyOCR.scan(img,worker)).privacyBoxes;
+        if(!equal(previous,pixels))auto=(await PrivacyOCR.scan(img,worker,{video:true})).privacyBoxes;
         if(!live(s))return;
-        s.frames.push({t:frame.timestamp,d:frame.duration,auto});previous=pixels;
+        s.frames.push({t:frame.timestamp,d:frame.duration,auto,signature:frameSignature(pixels,img.width,img.height)});previous=pixels;
+        const i=s.frames.length-1;
+        if(i>=2){fillFrameGap(s.frames[i-2],s.frames[i-1],s.frames[i]);delete s.frames[i-2].signature;}
         if(s.frames.length===1){s.current=img;preview();}
       }
       if(!live(s))return;
       if(!s.frames.length)throw Error('沒有可讀取的影格。');
+      for(const frame of s.frames.slice(-2))delete frame.signature;
       s.ready=true;seek.max=s.frames.length-1;
       status.textContent='辨識完成，共 '+s.frames.length+' 幀。可逐幀檢查或放大補框，匯出會保留原本的聲音。';
       await show(0);

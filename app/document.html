@@ -142,11 +142,42 @@ function redactLine(line){return redactLineDetailed(line).text}
 function redactText(text){const parts=String(text).split(/(\r?\n)/),lines=[];for(let i=0;i<parts.length;i+=2){lines.push(redactLine(parts[i]||''))}for(let start=0;start<lines.length;){if(!lines[start].includes('\t')){start++;continue}let end=start;while(end<lines.length&&lines[end].includes('\t'))end++;const rows=lines.slice(start,end).map(line=>line.split('\t')),header=findNameHeader(rows.slice(0,8));if(header)for(let r=start+header.row+1;r<end;r++){const cell=rows[r][header.columns[0]];if(cell&&cell.trim())rows[r][header.columns[0]]=replacement('name',cell.trim())}for(let r=start;r<end;r++)lines[r]=rows[r-start].join('\t');start=end}let out='',lineIndex=0;for(let i=0;i<parts.length;i++)out+=i%2?parts[i]:(lines[lineIndex++]||'');return out}
 function showOutput(text,kind,sourceName){redactedText=text;baseName=(sourceName||'document').replace(/\.[^.]+$/,'')||'document';const modeNames={mask:'部分遮蔽',natural:'仿真合成資料',code:'高隱私代碼'};output='【隱私化文字副本｜'+kind+'｜'+modeNames[mode()]+'】\n'+text;textPreview.textContent=output;textOutputWrap.style.display=text.trim()?'block':'none';download.disabled=!text.trim()}
 let ocrWorkerPromise=null;async function makeWorker(){if(!window.Tesseract)throw new Error('OCR 模組未載入，請重新執行安裝程式修復。');if(!ocrWorkerPromise)ocrWorkerPromise=PrivacyOCR.worker(m=>{if(m.status==='recognizing text')status.textContent='正在以 OCR 讀取掃描圖片…';else if(m.status)status.textContent='正在載入 OCR 模型…';if(typeof m.progress==='number')status.textContent=(m.status==='recognizing text'?'正在辨識圖片… ':'載入模型… ')+Math.round(m.progress*100)+'%'}).catch(error=>{ocrWorkerPromise=null;throw error});return await ocrWorkerPromise}
-function rectanglesFromPdfText(items,viewport,rawText){
-  const segments=[];let offset=0;
-  for(let i=0;i<items.length;i++){const item=items[i],str=item.str||'';if(str)segments.push({start:offset,end:offset+str.length,item});offset+=str.length+(i<items.length-1?1:0)}
+function pdfTextLayout(items, viewport) {
+  const segments = [];
+  let text = '', previous = null;
+  for (const item of items) {
+    if (!item.str) {
+      if (previous && item.hasEOL) text += '\n';
+      continue;
+    }
+    const t = pdfjsLib.Util.transform(viewport.transform, item.transform);
+    const length = Math.hypot(t[0], t[1]) || 1;
+    const current = { x: t[4], y: t[5], dx: t[0] / length, dy: t[1] / length,
+      width: item.width * viewport.scale, height: Math.max(1, Math.hypot(t[2], t[3])), endLine: item.hasEOL };
+    if (previous && !text.endsWith('\n')) {
+      const dx = current.x - previous.x, dy = current.y - previous.y;
+      const height = Math.min(previous.height, current.height);
+      const gap = dx * previous.dx + dy * previous.dy - previous.width;
+      const sameLine = !previous.endLine && Math.abs(dx * previous.dy - dy * previous.dx) <= height * .35
+        && current.dx * previous.dx + current.dy * previous.dy > .98 && gap >= -height * .5;
+      if (!sameLine) text += '\n';
+      else if (gap > height * .28) text += ' ';
+    }
+    const start = text.length;
+    text += item.str;
+    segments.push({ start, end: text.length, item });
+    previous = current;
+  }
+  return { text, segments };
+}
+function rectanglesFromPdfText(items,viewport,{text,segments}){
   const rects=[];
-  for(const match of redactLineDetailed(rawText).matches){
+  const matches=[];let lineStart=0;
+  for(const line of text.split('\n')){
+    for(const match of redactLineDetailed(line).matches)matches.push({...match,start:match.start+lineStart,end:match.end+lineStart});
+    lineStart+=line.length+1;
+  }
+  for(const match of matches){
     const boxes=[];
     for(const seg of segments){const from=Math.max(match.start,seg.start),to=Math.min(match.end,seg.end);if(to<=from)continue;const item=seg.item;if(!item.transform||!pdfjsLib.Util||!pdfjsLib.Util.transform)continue;const t=pdfjsLib.Util.transform(viewport.transform,item.transform),dx0=t[0],dy0=t[1],ux=Math.hypot(dx0,dy0)||1,vx0=t[2],vy0=t[3],vxLen=Math.hypot(vx0,vy0)||1,dx=dx0/ux,dy=dy0/ux,vx=vx0/vxLen,vy=vy0/vxLen,w=Math.max(1,(item.width||item.str.length)*viewport.scale),h=Math.max(1,(item.height||vxLen/viewport.scale)*viewport.scale),fractionA=(from-seg.start)/Math.max(1,item.str.length),fractionB=(to-seg.start)/Math.max(1,item.str.length),x0=t[4]+dx*w*fractionA,y0=t[5]+dy*w*fractionA,x1=t[4]+dx*w*fractionB,y1=t[5]+dy*w*fractionB,points=[[x0,y0],[x1,y1],[x0+vx*h,y0+vy*h],[x1+vx*h,y1+vy*h]],left=Math.max(0,Math.min(...points.map(p=>p[0]))),top=Math.max(0,Math.min(...points.map(p=>p[1]))),right=Math.min(viewport.width,Math.max(...points.map(p=>p[0]))),bottom=Math.min(viewport.height,Math.max(...points.map(p=>p[1])));if(right>left&&bottom>top)boxes.push({left,top,right,bottom})}
     if(boxes.length){const left=Math.min(...boxes.map(b=>b.left)),top=Math.min(...boxes.map(b=>b.top)),right=Math.max(...boxes.map(b=>b.right)),bottom=Math.max(...boxes.map(b=>b.bottom));rects.push({x:left,y:top,w:right-left,h:bottom-top,kind:match.kind,value:match.value,nativeText:true})}
@@ -155,110 +186,17 @@ function rectanglesFromPdfText(items,viewport,rawText){
   return rects
 }
 function pdfNameColumnItems(items,viewport){const positioned=items.filter(item=>item.str&&item.transform&&pdfjsLib.Util&&pdfjsLib.Util.transform).map(item=>{const t=pdfjsLib.Util.transform(viewport.transform,item.transform);return{item,x:t[4],y:t[5],w:Math.max(1,(item.width||item.str.length)*viewport.scale),h:Math.max(1,(item.height||10)*viewport.scale)}}),rows=[];for(const entry of positioned){let row=rows.find(candidate=>Math.abs(candidate.y-entry.y)<=Math.max(4,entry.h*.45));if(!row){row={y:entry.y,items:[]};rows.push(row)}row.items.push(entry)}rows.sort((a,b)=>a.y-b.y);const headerAnchor=row=>{const direct=row.items.filter(entry=>isNameHeader(entry.item.str)).sort((a,b)=>a.x-b.x)[0];if(direct)return{x:direct.x,y:direct.y,w:direct.w,h:direct.h,parts:[direct]};const compact=value=>String(value||'').normalize('NFKC').replace(/[\s　]/g,'');for(const surname of row.items.filter(entry=>compact(entry.item.str)==='姓').sort((a,b)=>a.x-b.x)){const given=row.items.filter(entry=>compact(entry.item.str)==='名'&&entry.x>surname.x).sort((a,b)=>a.x-b.x)[0];if(given)return{x:surname.x,y:Math.min(surname.y,given.y),w:given.x+given.w-surname.x,h:Math.max(surname.y+surname.h,given.y+given.h)-Math.min(surname.y,given.y),parts:[surname,given]}}return null},candidates=rows.map(row=>({row,anchor:headerAnchor(row)})).filter(entry=>entry.anchor&&entry.row.y<=Math.max(120,viewport.height*.38)),chosen=candidates[0];if(!chosen)return[];const candidate=chosen.row,anchor=chosen.anchor,center=anchor.x+anchor.w/2,parts=new Set(anchor.parts),other=candidate.items.filter(entry=>!parts.has(entry)).map(entry=>({center:entry.x+entry.w/2,entry})),prev=other.filter(entry=>entry.center<center).sort((a,b)=>b.center-a.center)[0],next=other.filter(entry=>entry.center>center).sort((a,b)=>a.center-b.center)[0],fallback=Math.max(36,Math.min(viewport.width*.18,anchor.w*2.2)),left=prev?(prev.entry.x+prev.entry.w+anchor.x)/2:center-fallback,right=next?(anchor.x+anchor.w+next.entry.x)/2:center+fallback,headerBottom=Math.max(...candidate.items.map(entry=>entry.y+entry.h));return positioned.filter(entry=>entry.y>headerBottom+2&&entry.x+entry.w/2>=Math.max(0,left)&&entry.x+entry.w/2<=Math.min(viewport.width,right)).map(entry=>entry.item)}
-function redactPdfTableNames(items,viewport,rawText){const selected=new Set(pdfNameColumnItems(items,viewport)),ranges=[];let offset=0;for(let i=0;i<items.length;i++){const value=items[i].str||'';if(selected.has(items[i])&&value)ranges.push({start:offset,end:offset+value.length,value});offset+=value.length+(i<items.length-1?1:0)}let text=rawText;for(const range of ranges.sort((a,b)=>b.start-a.start))text=text.slice(0,range.start)+replacement('name',range.value)+text.slice(range.end);return text}
+function redactPdfTableNames(items,viewport,layout){const selected=new Set(pdfNameColumnItems(items,viewport));let text=layout.text;for(const {start,end,item} of layout.segments.filter(seg=>selected.has(seg.item)).reverse())text=text.slice(0,start)+replacement('name',item.str)+text.slice(end);return text}
 function redactWordXml(xml){const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main',doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.getElementsByTagName('parsererror').length)throw new Error('Word 文件內部結構無法讀取，未產生輸出。');const paragraphs=Array.from(doc.getElementsByTagNameNS(ns,'p')),groups=[],byContainer=new Map();for(const paragraph of paragraphs){let cell=paragraph.parentElement;while(cell&&!(cell.namespaceURI===ns&&cell.localName==='tc'))cell=cell.parentElement;const container=cell||paragraph;let group=byContainer.get(container);if(!group){group={text:'',segments:[],paragraphCount:0};byContainer.set(container,group);groups.push(group)}else if(cell&&group.paragraphCount)group.text+=' ';group.paragraphCount++;const walk=node=>{for(const child of Array.from(node.childNodes||[])){if(child.nodeType===1&&child.namespaceURI===ns&&(child.localName==='t'||child.localName==='delText')){const value=child.textContent||'',start=group.text.length;group.text+=value;if(value)group.segments.push({node:child,start,end:group.text.length})}else if(child.nodeType===1&&child.namespaceURI===ns&&(child.localName==='tab'||child.localName==='br'||child.localName==='cr'))group.text+=' ';else if(child.childNodes&&child.childNodes.length)walk(child)}};walk(paragraph)}const replaceGroup=(group,matches)=>{for(const match of matches.sort((a,b)=>b.start-a.start)){let inserted=false;for(const seg of group.segments){const from=Math.max(match.start,seg.start),to=Math.min(match.end,seg.end);if(to<=from)continue;const localFrom=from-seg.start,localTo=to-seg.start,current=seg.node.textContent||'';if(!inserted){seg.node.textContent=current.slice(0,localFrom)+match.replacement+current.slice(localTo);inserted=true}else seg.node.textContent=current.slice(0,localFrom)+current.slice(localTo)}}};for(const group of groups)replaceGroup(group,redactLineDetailed(group.text).matches);const direct=(node,localName)=>Array.from(node.children||[]).filter(child=>child.namespaceURI===ns&&child.localName===localName),tables=Array.from(doc.getElementsByTagNameNS(ns,'tbl'));for(const table of tables){const rows=direct(table,'tr'),limit=Math.min(rows.length,8);let headerRow=-1,nameColumns=[];for(let r=0;r<limit;r++){const cells=direct(rows[r],'tc'),found=[];cells.forEach((cell,index)=>{const group=byContainer.get(cell);if(group&&isNameHeader(group.text))found.push(index)});if(found.length){headerRow=r;nameColumns=found;break}}if(headerRow<0)continue;for(let r=headerRow+1;r<rows.length;r++){const cells=direct(rows[r],'tc');for(const col of nameColumns){const cell=cells[col],group=cell&&byContainer.get(cell);if(!group||!group.text.trim()||!group.segments.length)continue;const value=group.text.trim(),lead=(group.text.match(/^\s*/)||[''])[0],tail=(group.text.match(/\s*$/)||[''])[0],replacementText=lead+replacement('name',value)+tail;group.segments.forEach((segment,index)=>{segment.node.textContent=index===0?replacementText:''})}}}return new XMLSerializer().serializeToString(doc)}
-function fillOcrNameColumn(rects,infos,headerContext,addRect){
-  if(!headerContext)return;
-  const names=rects.filter(rect=>rect.kind==='name'&&rect.y>headerContext.headerBottom);if(names.length<2)return;
-  const median=values=>{const ordered=values.slice().sort((a,b)=>a-b);return ordered[Math.floor(ordered.length/2)]};
-  const center=median(names.map(rect=>rect.x+rect.w/2)),typicalWidth=median(names.map(rect=>rect.w)),xTolerance=Math.max(24,Math.min(60,typicalWidth*.65));
-  const aligned=names.filter(rect=>Math.abs(rect.x+rect.w/2-center)<=xTolerance),columnCenter=median(aligned.map(rect=>rect.x+rect.w/2)),rowTolerance=Math.max(10,median(names.map(rect=>rect.h))*.35),firstNameTop=Math.min(...aligned.map(rect=>rect.y));
-  const rows=[];
-  for(const info of infos){
-    if(!info.box||info.box.top<=headerContext.headerBottom||info.box.top<firstNameTop-Math.max(3,typicalWidth*.12))continue;
-    const boxes=info.entries.filter(entry=>entry.box&&!/\s/.test(entry.char)&&Math.abs((entry.box.left+entry.box.right)/2-columnCenter)<=Math.max(28,typicalWidth*.65)).map(entry=>entry.box);
-    if(!boxes.length)continue;
-    const rowCenter=(info.box.top+info.box.bottom)/2;let row=rows.find(item=>Math.abs(item.center-rowCenter)<=rowTolerance);
-    if(!row){row={center:rowCenter,boxes:[]};rows.push(row)}row.boxes.push(...boxes);
-  }
-  rows.sort((a,b)=>a.center-b.center);if(rows.length<2)return;
-  const hits=rows.filter(row=>aligned.some(rect=>Math.abs(rect.y+rect.h/2-row.center)<=rowTolerance));
-  const leadingRows=rows.slice(0,Math.min(3,rows.length));if(leadingRows.filter(row=>hits.includes(row)).length<Math.min(2,leadingRows.length))return;
-  for(const row of rows)if(!hits.includes(row))addRect('name',row.boxes);
-}
-function fillPdfGridNameColumn(rects,infos,headerContext,addRect,canvas){
-  if(!canvas||!canvas.width||!canvas.height||!canvas.getContext)return;
-  let pixels;try{pixels=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data}catch(_){return}
-  const width=canvas.width,height=canvas.height,dark=180,rowProjection=new Uint32Array(height),colProjection=new Uint32Array(width);
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;if((pixels[i]*.299+pixels[i+1]*.587+pixels[i+2]*.114)<dark){rowProjection[y]++;colProjection[x]++}}
-  const clusters=(projection,threshold)=>{const found=[];let start=-1;for(let i=0;i<=projection.length;i++){if(i<projection.length&&projection[i]>=threshold){if(start<0)start=i}else if(start>=0){found.push({start,end:i-1,center:(start+i-1)/2});start=-1}}return found.filter(line=>line.end-line.start<=Math.max(12,projection.length*.015))};
-  const maxRow=Math.max(...rowProjection),maxCol=Math.max(...colProjection),horizontal=clusters(rowProjection,Math.max(30,maxRow*.55)),vertical=clusters(colProjection,Math.max(24,maxCol*.55));if(horizontal.length<7||vertical.length<4)return;
-  const hLines=horizontal.map(line=>line.center),vLines=vertical.map(line=>line.center),rowSpans=[];for(let i=1;i<hLines.length;i++){const top=hLines[i-1],bottom=hLines[i],h=bottom-top;if(h>=6)rowSpans.push({top,bottom,height:h})}if(rowSpans.length<6)return;
-  const heights=rowSpans.map(row=>row.height).sort((a,b)=>a-b),typical=heights[Math.floor(heights.length/2)];
-  const dataRows=rowSpans.filter((row,index)=>row.height<=typical*1.55&&row.height>=typical*.5&&!(index===0&&row.height>typical*1.45));if(dataRows.length<5)return;
-  const cellMask=(left,right,row)=>{const insetX=Math.max(2,(right-left)*.08),insetY=Math.max(2,row.height*.12),x0=Math.ceil(left+insetX),x1=Math.floor(right-insetX),y0=Math.ceil(row.top+insetY),y1=Math.floor(row.bottom-insetY),minRun=Math.max(12,(right-left)*.22);let active=0,lines=0;for(let y=y0;y<y1;y++){let longest=0,run=0;for(let x=x0;x<x1;x++){const i=(y*width+x)*4;if(pixels[i]<90&&pixels[i+1]<100&&pixels[i+2]<100){run++;if(run>longest)longest=run}else run=0}if(longest>=minRun)active++;}return active>=Math.max(3,row.height*.1)};
-  const cells=[];for(let i=1;i<vLines.length;i++)if(vLines[i]-vLines[i-1]>=18)cells.push({left:vLines[i-1],right:vLines[i],width:vLines[i]-vLines[i-1]});if(cells.length<3)return;
-  let columnIndex=-1;
-  if(headerContext&&Array.isArray(headerContext.columns)){const name=headerContext.columns.find(column=>column.kind==='name');if(name){const center=(name.left+name.right)/2,index=cells.findIndex(cell=>center>=cell.left&&center<=cell.right);if(index>=0)columnIndex=index}}
-  const leadingRows=dataRows.slice(0,Math.min(3,dataRows.length)),neededLeadingHits=Math.min(2,leadingRows.length),ocrNames=rects.filter(rect=>rect.kind==='name'&&Number.isFinite(rect.x)&&Number.isFinite(rect.w));
-  const ocrHit=(cell,row)=>ocrNames.some(rect=>rect.x+rect.w/2>=cell.left&&rect.x+rect.w/2<=cell.right&&rect.y+rect.h/2>=row.top&&rect.y+rect.h/2<=row.bottom);
-  if(columnIndex<0){for(let c=0;c<cells.length;c++){const cell=cells[c],hits=leadingRows.filter(row=>ocrHit(cell,row)).length;if(hits>=neededLeadingHits){columnIndex=c;break}}}
-  if(columnIndex<0&&cells.length>=3&&cells[0].width<cells[1].width*.72){const leadingMasks=leadingRows.filter(row=>cellMask(cells[1].left,cells[1].right,row)).length;if(leadingMasks>=neededLeadingHits)columnIndex=1}
-  if(columnIndex<0)return;
-  const headerTop=rowSpans[0].top,firstDataTop=Math.min(...dataRows.map(row=>row.top)),tableLeft=cells[0].left,tableRight=cells[cells.length-1].right;
-  for(let i=rects.length-1;i>=0;i--){const rect=rects[i],cx=rect.x+rect.w/2,cy=rect.y+rect.h/2;if(rect.kind==='name'&&cx>=tableLeft&&cx<=tableRight&&cy>=headerTop&&cy<firstDataTop)rects.splice(i,1)}
-  const cell=cells[columnIndex];
-  for(const row of dataRows){if(cellMask(cell.left,cell.right,row))continue;const already=rects.some(rect=>rect.kind==='name'&&rect.x+rect.w/2>=cell.left&&rect.x+rect.w/2<=cell.right&&rect.y+rect.h/2>=row.top&&rect.y+rect.h/2<=row.bottom);if(already)continue;
-    const x0=Math.ceil(cell.left+Math.max(3,cell.width*.06)),x1=Math.floor(cell.right-Math.max(3,cell.width*.06)),y0=Math.ceil(row.top+Math.max(3,row.height*.1)),y1=Math.floor(row.bottom-Math.max(3,row.height*.1));let left=width,top=height,right=0,bottom=0,count=0;
-    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*width+x)*4;if(pixels[i]<155&&pixels[i+1]<155&&pixels[i+2]<155){left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);count++}}
-    if(count>=4&&right>left&&bottom>top)addRect('name',[{left,top,right,bottom}]);
-  }
-}
-function lineEntries(line){const entries=[],norm=t=>Array.from(String(t||'').normalize('NFKC').toUpperCase());const words=Array.isArray(line.words)?line.words:[];const boxOf=b=>b?{left:b.left??b.x0,top:b.top??b.y0,right:b.right??b.x1,bottom:b.bottom??b.y1}:null;if(words.length){words.forEach((word,wi)=>{if(wi)entries.push({char:' ',box:null});const wb=boxOf(word.bbox),symbols=Array.isArray(word.symbols)?word.symbols:[],glyphs=[];symbols.forEach(sym=>{const b=boxOf(sym.bbox)||wb;norm(sym.text).forEach(char=>glyphs.push({char,box:b}))});const chars=norm(word.text||glyphs.map(g=>g.char).join(''));let cur=0;chars.forEach((char,ci)=>{let b=null;if(glyphs[cur]&&glyphs[cur].char===char)b=glyphs[cur++].box;else if(wb)b={...wb,left:wb.left+(wb.right-wb.left)*ci/Math.max(1,chars.length),right:wb.left+(wb.right-wb.left)*(ci+1)/Math.max(1,chars.length)};entries.push({char,box:b})})})}else{const lb=boxOf(line.bbox),chars=norm(line.text);chars.forEach((char,i)=>{let b=lb;if(lb)b={...lb,left:lb.left+(lb.right-lb.left)*i/Math.max(1,chars.length),right:lb.left+(lb.right-lb.left)*(i+1)/Math.max(1,chars.length)};entries.push({char,box:b})})}return entries}
-function rectanglesFromOcr(data,imageWidth=0,imageHeight=0,canvas=null){
-  const selected=kind=>{const input=document.querySelector('[data-image-field="'+kind+'"]');return !input||input.checked};
-  if(Array.isArray(data.privacyBoxes))return data.privacyBoxes.filter(b=>selected(b.kind));
-  const lines=Array.isArray(data.lines)?data.lines:(data.blocks||[]).flatMap(block=>(block.paragraphs||[]).flatMap(paragraph=>paragraph.lines||[]));
-  const union=boxes=>{const valid=boxes.filter(Boolean);if(!valid.length)return null;return{left:Math.min(...valid.map(box=>box.left)),top:Math.min(...valid.map(box=>box.top)),right:Math.max(...valid.map(box=>box.right)),bottom:Math.max(...valid.map(box=>box.bottom))}};
-  const infos=lines.map(line=>{const entries=lineEntries(line),text=entries.map(entry=>entry.char).join('');return{line,entries,text,box:union(entries.map(entry=>entry.box))}});
-  const commonSurnames='陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余盧梁趙顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁卓阮馬董藍石紀姚連馮歐程湯官申嚴鄺鄔殷焦牛萬龔巫白田滕覃';
-  const compoundSurnames=['歐陽','司馬','諸葛','上官','夏侯','東方','皇甫','尉遲','公孫','令狐','慕容','司徒','司空'];
-  const fieldLabels={
-    name:/(?:病患姓名|患者姓名|病人姓名|個案姓名|受檢者姓名|民眾姓名|聯絡人(?:姓名)?|申請人(?:姓名|名稱)?|受理人(?:姓名)?|當事人(?:姓名)?|客戶(?:姓名|名稱)?|負責人(?:姓名)?|承辦人(?:姓名)?|照顧者(?:姓名)?|家屬姓名|監護人(?:姓名)?|代理人(?:姓名)?|姓名|人名|名字|\bNAME\b|\bPATIENT\b)/i,
-    id:/(?:身分證字號|身份證字號|身分證號碼?|身份證號碼?|身分證|身份證|統一編號|個人證號|證號|\bID(?:\s*(?:NO|NUMBER))?\b)/i,
-    phone:/(?:行動電話|手機號碼?|手機|手提電話|聯絡電話|市話|電話號碼?|電話|\bPHONE\b|\bMOBILE\b|\bTEL\b)/i,
-    address:/(?:通訊地址|戶籍地址|居住地址|聯絡地址|地址|住址|\bADDRESS\b)/i,
-    dob:/(?:出生年月日|出生日期|生年月日|生日|\bDATE\s*OF\s*BIRTH\b|\bBIRTH\s*DATE\b|\bBIRTHDAY\b|\bDOB\b)/i
-  };
-  const compact=(info,include=char=>! /\s/.test(char))=>{const chars=[],positions=[];info.entries.forEach((entry,index)=>{if(include(entry.char)){chars.push(entry.char);positions.push(index)}});return{text:chars.join(''),positions}};
-  const unionIndices=(info,indices)=>union(indices.map(index=>info.entries[index]&&info.entries[index].box));
-  const rects=[],keys=new Set();
-  const addRect=(kind,boxes)=>{if(!selected(kind))return;const box=union(boxes);if(!box||box.right<=box.left||box.bottom<=box.top)return;const x=Math.max(0,box.left-2),y=Math.max(0,box.top-2),w=box.right-box.left+4,h=box.bottom-box.top+4,key=[kind,x,y,w,h].map(value=>Math.round(value*10)/10).join('|');if(keys.has(key))return;keys.add(key);rects.push({x,y,w,h,kind})};
-  const addRange=(kind,info,view,start,end)=>addRect(kind,view.positions.slice(start,end).filter(index=>info.entries[index]&&!/\s/.test(info.entries[index].char)).map(index=>info.entries[index].box));
-  const rawView=info=>({text:info.text,positions:info.entries.map((_,index)=>index)});
-  const nextBoundary=(text,from)=>{const rx=/(?:病患姓名|患者姓名|病人姓名|個案姓名|受檢者姓名|民眾姓名|聯絡人(?:姓名)?|申請人(?:姓名|名稱)?|受理人(?:姓名)?|當事人(?:姓名)?|客戶(?:姓名|名稱)?|負責人(?:姓名)?|承辦人(?:姓名)?|照顧者(?:姓名)?|家屬姓名|監護人(?:姓名)?|代理人(?:姓名)?|通訊地址|戶籍地址|居住地址|聯絡地址|出生年月日|出生日期|生年月日|身分證字號|身份證字號|身分證號碼|身份證號碼|行動電話|聯絡電話|手機號碼|電話號碼|病歷號|掛號號|姓名|人名|名字|身分證|身份證|統一編號|個人證號|證號|手提電話|市話|電話|手機|地址|住址|生日|年齡|年紀|性別|號碼|用途|檢查日期|疫苗廠牌|\bNAME\b|\bPATIENT\b|\bID(?:\s*(?:NO|NUMBER))?\b|\bPHONE\b|\bMOBILE\b|\bTEL\b|\bADDRESS\b|\bDOB\b|\bDATE\s*OF\s*BIRTH\b)/ig;let match;while((match=rx.exec(text))!==null)if(match.index>=from)return match.index;return text.length};
-  const qualifiedLabel=(info,view,pattern)=>{pattern.lastIndex=0;const match=pattern.exec(view.text);if(!match)return null;let valueStart=match.index+match[0].length;const trailing=view.text.slice(valueStart),punctuation=/^[\s:：=是]+/.exec(trailing);if(punctuation&&/[:：=是]/.test(punctuation[0]))return{match,valueStart:valueStart+punctuation[0].length};if(valueStart>=view.text.length)return match.index===0?{match,valueStart}:null;const previous=view.positions[valueStart-1],next=view.positions[valueStart],gap=previous!=null&&next!=null?info.entries.slice(previous+1,next).map(entry=>entry.char).join(''):'';return match.index===0&&(/[\u3400-\u9fff]/.test(match[0])||/\s/.test(gap))?{match,valueStart}:null};
-  const findNameValue=(text,requireKnownSurname=false)=>{const source=String(text||''),known=compoundSurnames.slice().sort((a,b)=>b.length-a.length).find(surname=>source.startsWith(surname))||(commonSurnames.includes(source[0])?source[0]:'');if(known){const tail=source.slice(known.length),stop=/(?:先生|小姐|女士|醫師|性別|出生|生日|身分證|身份證|證號|電話|手機|地址|年齡|男|女)/.exec(tail),given=/^[\u3400-\u9fff*＊○〇●□？?]{1,3}/.exec(stop?tail.slice(0,stop.index):tail);if(given)return[known+given[0]]}if(requireKnownSurname)return null;return/^[\u3400-\u9fff*＊○〇●□？?]{2,5}|^[A-Z][A-Z.'’-]{1,35}/.exec(source)};
-  const phoneGeometryPlausible=(info,start,end)=>{const boxes=[];for(let index=start;index<end;index++)if(/[0-9]/.test(info.text[index])&&info.entries[index]&&info.entries[index].box)boxes.push(info.entries[index].box);if(boxes.length<9)return false;for(let index=1;index<boxes.length;index++){const height=Math.max(boxes[index-1].bottom-boxes[index-1].top,boxes[index].bottom-boxes[index].top,1);if(boxes[index].left-boxes[index-1].right>Math.max(16,height*1.8))return false}return true};
-  const phoneMatches=info=>{const pattern=/(^|[^A-Z0-9])((?:\+?886[\s().-]*(?:0?9)(?:[\s().-]*\d){8}|(?:0?9)(?:[\s().-]*\d){8}|0(?:2[0-9]?|3[0-9]?|4[0-9]?|5[0-9]?|6|7|8[0-9]?)(?:[\s().-]*\d){6,8}|0800(?:[\s.-]*\d){6}))(?![0-9])/g,found=[];let match;while((match=pattern.exec(info.text))!==null){const start=match.index+match[1].length,end=start+match[2].length,digits=match[2].replace(/\D/g,''),normalized=digits.startsWith('886')?digits.slice(3):digits,valid=/^0?9\d{8}$/.test(normalized)||/^0(?:2[0-9]?|3[0-9]?|4[0-9]?|5[0-9]?|6|7|8[0-9]?)\d{6,8}$/.test(normalized)||/^0800\d{6}$/.test(normalized);if(valid&&phoneGeometryPlausible(info,start,end))found.push({start,end})}return found};
-  const dateCandidates=(text,rocHint=false)=>{const pattern=/(^|[^\d])((?:\d{4}\s*(?:[-/.]|年)\s*\d{1,2}\s*(?:[-/.]|月)\s*\d{1,2}日?|\d{1,3}\s*(?:[-/.]|年)\s*\d{1,2}\s*(?:[-/.]|月)\s*\d{1,2}日?|\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{2,4}|\d{8}|\d{7}|\d{6}))(?!\d)/g,found=[];let match;while((match=pattern.exec(text))!==null){const start=match.index+match[1].length,context=text.slice(Math.max(0,start-8),start);if(plausibleDate(match[2],rocHint||/民國/.test(context)))found.push({start,end:start+match[2].length,value:match[2]})}return found};
-  const dateGeometryPlausible=(info,view,start,end)=>{const boxes=view.positions.slice(start,end).filter(index=>/[0-9]/.test(info.text[index])).map(index=>info.entries[index]&&info.entries[index].box).filter(Boolean);if(boxes.length<4)return false;for(let index=1;index<boxes.length;index++){const height=Math.max(boxes[index-1].bottom-boxes[index-1].top,boxes[index].bottom-boxes[index].top,1);if(boxes[index].left-boxes[index-1].right>Math.max(16,height*2))return false}return true};
-  const addressCandidate=(text,labeled=false)=>{const cityPattern=/(?:臺北|台北|新北|桃園|臺中|台中|臺南|台南|高雄|基隆|新竹|嘉義)(?:市|縣)|(?:苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|臺東|台東|澎湖|金門|連江)縣/g;let city;while((city=cityPattern.exec(text))!==null){const tail=text.slice(city.index),road=/^[\u3400-\u9fff0-9A-Za-z\-]{2,45}?(?:路|街|大道)[\u3400-\u9fff0-9A-Za-z\-]{0,18}\d{1,4}(?:之\d{1,3})?號?(?:\d{1,3}樓)?(?:\d{1,4}室)?/.exec(tail);if(road)return{start:city.index,end:city.index+road[0].length}}if(!labeled)return null;const value=/^[\u3400-\u9fffA-Za-z0-9#()\-]{5,60}/.exec(text);if(!value||!/\d/.test(value[0])||!/[縣市鄉鎮區村里路街大道段巷弄號樓室]/.test(value[0]))return null;return{start:0,end:value[0].length}};
-  const neighbor=(index)=>{const current=infos[index],box=current&&current.box;if(!box)return null;const height=Math.max(10,box.bottom-box.top);let best=null,bestGap=Infinity;for(let i=index+1;i<infos.length;i++){const next=infos[i];if(!next.box||!next.text.trim())continue;const gap=next.box.top-box.bottom,nextHeight=Math.max(10,next.box.bottom-next.box.top);if(gap>Math.max(height,nextHeight)*1.8)break;if(gap< -height*.2)continue;if(Math.abs(next.box.left-box.left)>Math.max(80,imageWidth*.22))continue;if(gap<bestGap){best=next;bestGap=gap}}return best};
-  const headerSpecs=['name','dob','phone'].map(kind=>({kind,pattern:fieldLabels[kind]})),anchors=[];
-  infos.forEach((info,infoIndex)=>{if(!info.text.trim()||!info.box)return;const view=compact(info);for(const spec of headerSpecs){const rx=new RegExp(spec.pattern.source,spec.pattern.flags.replace(/[gy]/g,'')+'g');let match;while((match=rx.exec(view.text))!==null){const box=unionIndices(info,view.positions.slice(match.index,match.index+match[0].length));if(!box)continue;const valueStart=match.index+match[0].length,valueEnd=nextBoundary(view.text,valueStart),segment=view.text.slice(valueStart,valueEnd);let hasInlineValue=false;if(spec.kind==='name')hasInlineValue=Boolean(findNameValue(segment,true));if(spec.kind==='dob')hasInlineValue=dateCandidates(segment,/民國/.test(view.text)).length>0;if(spec.kind==='phone')hasInlineValue=phoneMatches(info).length>0;anchors.push({kind:spec.kind,box,infoIndex,view,labelText:match[0],hasInlineValue})}}});
-  let headerContext=null;
-  if(anchors.length){anchors.sort((a,b)=>a.box.top-b.box.top||a.box.left-b.box.left);const heights=anchors.map(anchor=>anchor.box.bottom-anchor.box.top).filter(height=>height>0).sort((a,b)=>a-b),typical=heights[Math.floor(heights.length/2)]||16,clusters=[];for(const anchor of anchors){let cluster=clusters.find(item=>Math.abs(item.top-anchor.box.top)<=Math.max(12,typical*.9));if(!cluster){cluster={top:anchor.box.top,anchors:[]};clusters.push(cluster)}cluster.anchors.push(anchor)}const firstTop=Math.min(...infos.filter(info=>info.box).map(info=>info.box.top)),maxHeaderTop=firstTop+Math.max(120,(imageHeight||Math.max(...infos.filter(info=>info.box).map(info=>info.box.bottom)))*.35);const header=clusters.filter(cluster=>{if(cluster.top>maxHeaderTop||cluster.anchors.some(anchor=>anchor.hasInlineValue))return false;const kinds=new Set(cluster.anchors.map(anchor=>anchor.kind));if(kinds.size>=2||cluster.anchors.length>=2)return true;const only=cluster.anchors[0],line=compact(infos[only.infoIndex]).text.replace(/[：:()（）\[\]【】]/g,'');return line===only.labelText}).sort((a,b)=>a.top-b.top)[0];if(header){const tolerance=Math.max(12,typical*1.2),rowInfos=infos.map((info,index)=>({info,index})).filter(item=>item.info.box&&Math.abs(item.info.box.top-header.top)<=tolerance),headerBottom=Math.max(...rowInfos.map(item=>item.info.box.bottom),...header.anchors.map(anchor=>anchor.box.bottom)),headerIndices=new Set(rowInfos.map(item=>item.index)),tokenBoxes=[];rowInfos.forEach(({info})=>{const rx=/\S+/g;let match;while((match=rx.exec(info.text))!==null){const box=unionIndices(info,Array.from({length:match[0].length},(_,index)=>match.index+index));if(box)tokenBoxes.push(box)}});const width=imageWidth||Math.max(1,...infos.filter(info=>info.box).map(info=>info.box.right)),fallback=Math.max(80,Math.min(240,width*.12)),columns=header.anchors.map(anchor=>{const center=(anchor.box.left+anchor.box.right)/2,refs=[...tokenBoxes,...header.anchors.filter(other=>other!==anchor).map(other=>other.box)].filter(box=>{const overlap=Math.max(0,Math.min(box.right,anchor.box.right)-Math.max(box.left,anchor.box.left)),narrower=Math.max(1,Math.min(box.right-box.left,anchor.box.right-anchor.box.left));return overlap/narrower<=.45}).map(box=>({box,center:(box.left+box.right)/2})).filter(item=>Math.abs(item.center-center)>Math.max(4,(anchor.box.right-anchor.box.left)*.65)),previous=refs.filter(item=>item.center<center).sort((a,b)=>b.center-a.center)[0],next=refs.filter(item=>item.center>center).sort((a,b)=>a.center-b.center)[0];let left=previous?(previous.box.right+anchor.box.left)/2:center-fallback,right=next?(anchor.box.right+next.box.left)/2:center+fallback;left=Math.max(0,left);right=Math.min(width,right);if(right-left<Math.max(24,(anchor.box.right-anchor.box.left)*1.5)){left=Math.max(0,center-fallback/2);right=Math.min(width,center+fallback/2)}return{kind:anchor.kind,left,right}});headerContext={columns,headerBottom,headerIndices}}}
-  const compoundPattern=compoundSurnames.slice().sort((a,b)=>b.length-a.length).join('|'),namePattern=new RegExp('(^|[^\\u3400-\\u9fff])((?:'+compoundPattern+'|['+commonSurnames+'])[\\u3400-\\u9fff*＊○〇●□？?]{1,3})(?=$|[^\\u3400-\\u9fff]|先生|小姐|女士|醫師|性別|出生|生日|身分證|身份證|證號|電話|手機|地址|年齡|男|女)','g'),headerKinds=new Set(headerContext?headerContext.columns.map(column=>column.kind):[]);
-  infos.forEach((info,index)=>{if(!info.text.trim()||!info.box)return;const view=compact(info),raw=rawView(info),isHeaderLine=Boolean(headerContext&&headerContext.headerIndices.has(index));
-    const nameLabel=qualifiedLabel(info,view,fieldLabels.name);if(nameLabel){const start=nameLabel.valueStart,end=nextBoundary(view.text,start),name=findNameValue(view.text.slice(start,end));if(name)addRange('name',info,view,start,start+name[0].length);else if(!isHeaderLine){const next=neighbor(index);if(next){const nextView=compact(next),nextName=findNameValue(nextView.text,true);if(nextName)addRange('name',next,nextView,0,nextName[0].length)}}}
-    const alphaNumeric=compact(info,char=>/[A-Z0-9]/.test(char)),idPattern=/[A-Z][0-9]{9}/ig;let idMatch;while((idMatch=idPattern.exec(alphaNumeric.text))!==null)addRange('id',info,alphaNumeric,idMatch.index,idMatch.index+idMatch[0].length);
-    const idLabel=qualifiedLabel(info,view,fieldLabels.id);if(idLabel&&!/[A-Z][0-9]{9}/i.test(alphaNumeric.text)){const start=idLabel.valueStart,end=nextBoundary(view.text,start),match=/[A-Z][0-9]{9}|[A-Z0-9]{8,14}/i.exec(view.text.slice(start,end));if(match)addRange('id',info,view,start+match.index,start+match.index+match[0].length);else{const next=neighbor(index);if(next){const nextAlpha=compact(next,char=>/[A-Z0-9]/.test(char)),nextId=/[A-Z][0-9]{9}/i.exec(nextAlpha.text)||/[A-Z0-9]{8,14}/i.exec(nextAlpha.text);if(nextId)addRange('id',next,nextAlpha,nextId.index,nextId.index+nextId[0].length)}}}
-    const phoneLabel=qualifiedLabel(info,view,fieldLabels.phone),phones=isHeaderLine||(headerKinds.has('phone')&&!phoneLabel)?[]:phoneMatches(info);for(const match of phones)addRange('phone',info,raw,match.start,match.end);
-    const addressLabel=qualifiedLabel(info,view,fieldLabels.address);if(addressLabel){const start=addressLabel.valueStart,end=nextBoundary(view.text,start),candidate=addressCandidate(view.text.slice(start,end),true);if(candidate)addRange('address',info,view,start+candidate.start,start+candidate.end);else{const next=neighbor(index);if(next){const nextView=compact(next),nextAddress=addressCandidate(nextView.text,true),hasOtherField=Object.values(fieldLabels).some(pattern=>pattern.test(nextView.text));if(nextAddress&&!hasOtherField&&!/(?:請|不要|重疊|排版|可能|年齡|生日|用途)/.test(nextView.text))addRange('address',next,nextView,nextAddress.start,nextAddress.end)}}}
-    const dobLabel=qualifiedLabel(info,view,fieldLabels.dob);if(dobLabel){const start=dobLabel.valueStart,end=nextBoundary(view.text,start),date=dateCandidates(view.text.slice(start,end),true)[0];if(date)addRange('dob',info,view,start+date.start,start+date.end);else if(!isHeaderLine){const next=neighbor(index);if(next){const nextDigits=compact(next,char=>/[0-9]/.test(char)),nextDate=dateCandidates(nextDigits.text,true)[0];if(nextDate)addRange('dob',next,nextDigits,nextDate.start,nextDate.end)}}}
-    if(phoneLabel&&!phones.length&&!isHeaderLine){const next=neighbor(index),match=next&&phoneMatches(next)[0];if(match)addRange('phone',next,rawView(next),match.start,match.end)}
-    namePattern.lastIndex=0;if(!headerKinds.has('name')||nameLabel){let match;while((match=namePattern.exec(view.text))!==null)addRange('name',info,view,match.index+match[1].length,match.index+match[1].length+match[2].length)}
-    const fuzzyAddress=addressCandidate(view.text,false);if(fuzzyAddress)addRange('address',info,view,fuzzyAddress.start,fuzzyAddress.end);
-    if(!headerKinds.has('dob')||dobLabel){for(const date of dateCandidates(info.text,/民國/.test(info.text)))if(dateGeometryPlausible(info,raw,date.start,date.end))addRange('dob',info,raw,date.start,date.end)}
-    if(headerContext&&info.box.top>headerContext.headerBottom&&!isHeaderLine){for(const column of headerContext.columns){const indices=[];info.entries.forEach((entry,entryIndex)=>{if(/\s/.test(entry.char)||!entry.box)return;const center=(entry.box.left+entry.box.right)/2;if(center>=column.left&&center<=column.right)indices.push(entryIndex)});addRect(column.kind,indices.map(entryIndex=>info.entries[entryIndex].box))}}
-  });
-  fillOcrNameColumn(rects,infos,headerContext,addRect);
-  fillPdfGridNameColumn(rects,infos,headerContext,addRect,canvas);
-  return rects
+function rectanglesFromOcr(data) {
+  return (data.privacyBoxes || []).filter(box => document.querySelector(`[data-image-field="${box.kind}"]`)?.checked ?? true);
 }
 function sampledBackground(source,x,y,w,h){const ctx=source.getContext('2d'),samples=[[x+w/2,y-2],[x+w/2,y+h+1],[x-2,y+h/2],[x+w+1,y+h/2],[x-2,y-2],[x+w+1,y-2],[x-2,y+h+1],[x+w+1,y+h+1]],counts=new Map();for(const [px,py] of samples){const sx=Math.max(0,Math.min(source.width-1,Math.round(px))),sy=Math.max(0,Math.min(source.height-1,Math.round(py))),d=ctx.getImageData(sx,sy,1,1).data,r=Math.round(d[0]/16)*16,g=Math.round(d[1]/16)*16,b=Math.round(d[2]/16)*16,key=r+','+g+','+b;counts.set(key,(counts.get(key)||0)+1)}return Array.from(counts.entries()).sort((a,b)=>b[1]-a[1])[0]?.[0].replace(/(\d+),(\d+),(\d+)/,'rgb($1,$2,$3)')||'#fff'}
-function maskedCanvas(page,baseCanvas=page.canvas){const out=document.createElement('canvas'),sx=baseCanvas.width/page.canvas.width,sy=baseCanvas.height/page.canvas.height;out.width=baseCanvas.width;out.height=baseCanvas.height;const c=out.getContext('2d');c.drawImage(baseCanvas,0,0);const src=document.createElement('canvas');src.width=out.width;src.height=out.height;src.getContext('2d').drawImage(baseCanvas,0,0);const rectValues=r=>({x:Math.max(0,Math.floor(r.x*sx)),y:Math.max(0,Math.floor(r.y*sy)),w:Math.max(1,Math.min(out.width-Math.max(0,Math.floor(r.x*sx)),Math.ceil(r.w*sx))),h:Math.max(1,Math.min(out.height-Math.max(0,Math.floor(r.y*sy)),Math.ceil(r.h*sy)))});const styleMask=r=>{const {x,y,w,h}=rectValues(r);if(imageStyle==='solid'){c.fillStyle='#111b19';c.fillRect(x,y,w,h)}else if(imageStyle==='mosaic'){const block=Math.max(5,Math.round(Math.min(w,h)/8)),tmp=document.createElement('canvas');tmp.width=Math.max(1,Math.ceil(w/block));tmp.height=Math.max(1,Math.ceil(h/block));tmp.getContext('2d').drawImage(src,x,y,w,h,0,0,tmp.width,tmp.height);c.save();c.imageSmoothingEnabled=false;c.drawImage(tmp,0,0,tmp.width,tmp.height,x,y,w,h);c.restore()}else{c.save();c.beginPath();c.rect(x,y,w,h);c.clip();c.filter='blur('+Math.max(10,Math.min(30,Math.round(Math.min(w,h)*.3)))+'px)';c.drawImage(src,Math.max(0,x-24),Math.max(0,y-24),Math.min(src.width,w+48),Math.min(src.height,h+48),x,y,w,h);c.restore()}};const textRects=sourceKind==='PDF'?(page.textRectangles||[]):[],textSet=new Set(textRects);for(const r of textRects){const {x,y,w,h}=rectValues(r);if(mode()==='mask'){styleMask(r);continue}const patchX=Math.max(0,x-1),patchY=Math.max(0,y-1),patchW=Math.min(out.width-patchX,w+2),patchH=Math.min(out.height-patchY,h+2);c.fillStyle=sampledBackground(src,patchX,patchY,patchW,patchH);c.fillRect(patchX,patchY,patchW,patchH);const value=replacement(r.kind,r.value);c.save();c.beginPath();c.rect(x,y,w,h);c.clip();const fontSize=Math.max(7,Math.min(26,h*.78));c.font=fontSize+'px system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif';c.fillStyle='#172c29';c.textBaseline='middle';const width=Math.max(1,c.measureText(value).width),scaleX=Math.max(.12,Math.min(1,(w-1)/width));c.translate(x+.5,y+h/2);c.scale(scaleX,1);c.fillText(value,0,0);c.restore()}for(const r of [...page.rectangles,...(page.manualRectangles||[])]){if(textSet.has(r))continue;styleMask(r)}return out}
+function maskedCanvas(page,baseCanvas=page.canvas){const out=document.createElement('canvas'),sx=baseCanvas.width/page.canvas.width,sy=baseCanvas.height/page.canvas.height;out.width=baseCanvas.width;out.height=baseCanvas.height;const c=out.getContext('2d');c.drawImage(baseCanvas,0,0);const src=document.createElement('canvas');src.width=out.width;src.height=out.height;src.getContext('2d').drawImage(baseCanvas,0,0);const rectValues=r=>{
+  const x=Math.max(0,Math.floor(r.x*sx)),y=Math.max(0,Math.floor(r.y*sy));
+  const right=Math.min(out.width,Math.ceil((r.x+r.w)*sx)),bottom=Math.min(out.height,Math.ceil((r.y+r.h)*sy));
+  return{x,y,w:Math.max(0,right-x),h:Math.max(0,bottom-y)};
+};const styleMask=r=>{const {x,y,w,h}=rectValues(r);if(imageStyle==='solid'){c.fillStyle='#111b19';c.fillRect(x,y,w,h)}else if(imageStyle==='mosaic'){const block=Math.max(5,Math.round(Math.min(w,h)/8)),tmp=document.createElement('canvas');tmp.width=Math.max(1,Math.ceil(w/block));tmp.height=Math.max(1,Math.ceil(h/block));tmp.getContext('2d').drawImage(src,x,y,w,h,0,0,tmp.width,tmp.height);c.save();c.imageSmoothingEnabled=false;c.drawImage(tmp,0,0,tmp.width,tmp.height,x,y,w,h);c.restore()}else{c.save();c.beginPath();c.rect(x,y,w,h);c.clip();c.filter='blur('+Math.max(10,Math.min(30,Math.round(Math.min(w,h)*.3)))+'px)';c.drawImage(src,Math.max(0,x-24),Math.max(0,y-24),Math.min(src.width,w+48),Math.min(src.height,h+48),x,y,w,h);c.restore()}};const textRects=sourceKind==='PDF'?(page.textRectangles||[]):[],textSet=new Set(textRects);for(const r of textRects){const {x,y,w,h}=rectValues(r);if(mode()==='mask'){styleMask(r);continue}const patchX=Math.max(0,x-1),patchY=Math.max(0,y-1),patchW=Math.min(out.width-patchX,w+2),patchH=Math.min(out.height-patchY,h+2);c.fillStyle=sampledBackground(src,patchX,patchY,patchW,patchH);c.fillRect(patchX,patchY,patchW,patchH);const value=replacement(r.kind,r.value);c.save();c.beginPath();c.rect(x,y,w,h);c.clip();const fontSize=Math.max(7,Math.min(26,h*.78));c.font=fontSize+'px system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif';c.fillStyle='#172c29';c.textBaseline='middle';const width=Math.max(1,c.measureText(value).width),scaleX=Math.max(.12,Math.min(1,(w-1)/width));c.translate(x+.5,y+h/2);c.scale(scaleX,1);c.fillText(value,0,0);c.restore()}for(const r of [...page.rectangles,...(page.manualRectangles||[])]){if(textSet.has(r))continue;styleMask(r)}return out}
 function drawManualOverlay(overlay,page,draft){
   const bounds=overlay.getBoundingClientRect(),width=Math.max(1,Math.round(bounds.width)),height=Math.max(1,Math.round(bounds.height));
   if(overlay.width!==width)overlay.width=width;
@@ -288,12 +226,70 @@ function renderRasterPreview(){
   })
 }
 async function rasterPdfBlob(pages){if(!window.PDFLib)throw new Error('PDF 輸出模組未載入。');const doc=await PDFLib.PDFDocument.create();for(const page of pages){const canvas=maskedCanvas(page),png=await doc.embedPng(canvas.toDataURL('image/png')),w=page.widthPoints||canvas.width*.75,h=page.heightPoints||canvas.height*.75,p=doc.addPage([w,h]);p.drawImage(png,{x:0,y:0,width:w,height:h})}return new Blob([await doc.save()],{type:'application/pdf'})}
+function pdfImageRegions(operators, viewport) {
+  const { OPS, Util } = pdfjsLib;
+  const regions = [];
+  const stack = [];
+  let matrix = viewport.transform;
+  for (let i = 0; i < operators.fnArray.length; i++) {
+    const op = operators.fnArray[i], args = operators.argsArray[i];
+    if (op === OPS.save || op === OPS.paintFormXObjectBegin || op === OPS.beginGroup) {
+      stack.push(matrix);
+      if (op === OPS.paintFormXObjectBegin && args?.[0]) matrix = Util.transform(matrix, args[0]);
+      if (op === OPS.beginGroup && args?.[0]?.matrix) matrix = Util.transform(matrix, args[0].matrix);
+    } else if (op === OPS.restore || op === OPS.paintFormXObjectEnd || op === OPS.endGroup) {
+      matrix = stack.pop() || viewport.transform;
+    } else if (op === OPS.transform) {
+      matrix = Util.transform(matrix, args);
+    } else if (op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject) {
+      const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(point => Util.applyTransform(point, matrix));
+      const x = Math.max(0, Math.floor(Math.min(...corners.map(p => p[0]))) - 2);
+      const y = Math.max(0, Math.floor(Math.min(...corners.map(p => p[1]))) - 2);
+      const w = Math.min(viewport.width, Math.ceil(Math.max(...corners.map(p => p[0]))) + 2) - x;
+      const h = Math.min(viewport.height, Math.ceil(Math.max(...corners.map(p => p[1]))) + 2) - y;
+      if (w >= 8 && h >= 6 && w * h < viewport.width * viewport.height * .45) regions.push({ x, y, w, h });
+    }
+  }
+  return regions.filter((region, i) => !regions.slice(0, i).some(other =>
+    Math.abs(other.x - region.x) < 2 && Math.abs(other.y - region.y) < 2 && Math.abs(other.w - region.w) < 2 && Math.abs(other.h - region.h) < 2
+  )).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 8);
+}
+
+async function scanPdfPage(page, canvas, viewport, operators, worker) {
+  const { privacyBoxes } = await PrivacyOCR.scan(canvas, worker, { renderedPage: true });
+  const regions = pdfImageRegions(operators, viewport);
+  for (const region of regions) {
+    const zoom = Math.min(3, 2200 / Math.max(region.w, region.h));
+    if (zoom < 1.25) continue;
+    const crop = document.createElement('canvas');
+    crop.width = Math.ceil(region.w * zoom);
+    crop.height = Math.ceil(region.h * zoom);
+    await page.render({
+      canvasContext: crop.getContext('2d'),
+      viewport: page.getViewport({ scale: viewport.scale * zoom }),
+      transform: [1, 0, 0, 1, -region.x * zoom, -region.y * zoom]
+    }).promise;
+    const result = await PrivacyOCR.scan(crop, worker, { renderedPage: true });
+    privacyBoxes.push(...result.privacyBoxes.map(box => ({
+      ...box, x: region.x + box.x / zoom, y: region.y + box.y / zoom, w: box.w / zoom, h: box.h / zoom
+    })));
+  }
+  return { privacyBoxes: PrivacyOCR.mergeBoxes(privacyBoxes) };
+}
+
 async function fromPdf(file,buffer){
   if(!window.pdfjsLib)throw new Error('PDF 模組未載入；請確認網路連線後重試。');
   pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
   const pdf=await pdfjsLib.getDocument({data:buffer,cMapUrl:new URL('vendor/cmaps/',location.href).href,cMapPacked:true,standardFontDataUrl:new URL('vendor/standard_fonts/',location.href).href}).promise,pages=[],OPS=pdfjsLib.OPS||{},imageOps=['paintImageXObject','paintInlineImageXObject','paintImageMaskXObject','paintImageMaskXObjectGroup','paintImageXObjectRepeat','paintInlineImageXObjectGroup'].map(k=>OPS[k]).filter(Number.isFinite);
-  for(let i=1;i<=pdf.numPages;i++){status.textContent='正在讀取 PDF 第 '+i+' / '+pdf.numPages+' 頁…';const page=await pdf.getPage(i),tc=await page.getTextContent(),items=tc.items.filter(x=>typeof x.str==='string'),text=items.map(x=>x.str||'').join(' '),ops=await page.getOperatorList(),hasImage=ops.fnArray.some(fn=>imageOps.includes(fn));pages.push({page,items,text,hasImage,index:i})}
-  const text=pages.map((p,i)=>{if(!p.text.trim())return'';const viewport=p.page.getViewport({scale:1}),safeText=redactPdfTableNames(p.items,viewport,p.text);return'【第 '+(i+1)+' 頁】\n'+safeText}).filter(Boolean).join('\n\n'),hasText=!!text.trim(),imagePages=pages.filter(p=>p.hasImage||!p.text.trim()),hasImages=imagePages.length>0,badges=[];
+  try {
+  for(let i=1;i<=pdf.numPages;i++){
+    status.textContent='正在讀取 PDF 第 '+i+' / '+pdf.numPages+' 頁…';
+    const page=await pdf.getPage(i),tc=await page.getTextContent(),items=tc.items.filter(x=>typeof x.str==='string'),layout=pdfTextLayout(items,page.getViewport({scale:1})),ops=await page.getOperatorList(),hasImage=ops.fnArray.some(fn=>imageOps.includes(fn));
+    const annotations=await page.getAnnotations({intent:'display'});
+    const needsOcr=hasImage||!layout.text.trim()||/[\uE000-\uF8FF\uFFFD]/.test(layout.text)||annotations.some(a=>a.subtype==='Widget'||a.subtype==='FreeText')||ops.fnArray.filter(fn=>fn===OPS.constructPath).length>=8;
+    pages.push({page,items,layout,needsOcr,ops,index:i});
+  }
+  const text=pages.map((p,i)=>{if(!p.layout.text.trim())return'';const viewport=p.page.getViewport({scale:1}),safeText=redactPdfTableNames(p.items,viewport,p.layout);return'【第 '+(i+1)+' 頁】\n'+safeText}).filter(Boolean).join('\n\n'),hasText=!!text.trim(),imagePages=pages.filter(p=>p.needsOcr),hasImages=imagePages.length>0,badges=[];
   if(hasText)badges.push('<span class="badge">PDF 文字／數字 · 已抽取文字</span>');
   if(hasImages)badges.push('<span class="badge">PDF 掃描／圖片頁 · OCR '+imagePages.length+' 頁</span>');
   kindBox.innerHTML=badges.join('')||'<span class="badge">PDF 未偵測到可讀文字</span>';
@@ -302,34 +298,105 @@ async function fromPdf(file,buffer){
     const entry=pages[i];status.textContent='正在保留 PDF 原始版面 '+(i+1)+' / '+pages.length+' 頁…';
     const base=entry.page.getViewport({scale:1}),scale=Math.min(3,3600/Math.max(base.width,base.height)),viewport=entry.page.getViewport({scale}),canvas=document.createElement('canvas');
     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);await entry.page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
-    const textRectangles=rectanglesFromPdfText(entry.items,viewport,entry.text);let ocrData={},imageRectangles=[];
-    const needsOcr=entry.hasImage||!entry.text.trim();if(needsOcr){status.textContent='正在辨識 PDF 第 '+entry.index+' 頁的圖片…';ocrData=await PrivacyOCR.scan(canvas,worker,scale);imageRectangles=rectanglesFromOcr(ocrData,canvas.width,canvas.height,canvas)}
+    const textRectangles=rectanglesFromPdfText(entry.items,viewport,entry.layout);let ocrData={},imageRectangles=[];
+    const needsOcr=entry.needsOcr;if(needsOcr){status.textContent='正在辨識 PDF 第 '+entry.index+' 頁的可見內容…';ocrData=await scanPdfPage(entry.page,canvas,viewport,entry.ops,worker);imageRectangles=rectanglesFromOcr(ocrData)}
     raster.push({canvas,ocrData,textRectangles,rectangles:textRectangles.concat(imageRectangles),widthPoints:base.width,heightPoints:base.height,label:'第 '+entry.index+' 頁',containsImage:needsOcr})
   }
   return{text,pages:raster,hasImages}
+  } finally { await pdf.destroy(); }
 }
+async function wordRelationships(zip) {
+  const ns = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const entries = [];
+  for (const file of zip.file(/^word\/(?:.*\/)?_rels\/[^/]+\.rels$/i)) {
+    const doc = new DOMParser().parseFromString(await file.async('string'), 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('Word 圖片連結無法讀取。');
+    const owner = file.name.replace(/_rels\/([^/]+)\.rels$/, '$1');
+    const base = new URL('/' + owner, 'https://docx.invalid');
+    const images = Array.from(doc.getElementsByTagNameNS(ns, 'Relationship')).filter(rel => /\/image$/i.test(rel.getAttribute('Type') || ''));
+    const targets = images.map(rel => {
+      const raw = rel.getAttribute('Target');
+      if (!raw || /^external$/i.test(rel.getAttribute('TargetMode') || '')) throw new Error('Word 含外部連結圖片。請先將圖片嵌入文件後再辨識。');
+      const url = new URL(raw, base);
+      if (url.origin !== base.origin) throw new Error('Word 含外部連結圖片。請先將圖片嵌入文件後再辨識。');
+      const part = decodeURIComponent(url.pathname.slice(1));
+      if (!zip.file(part)) throw new Error('Word 有找不到的圖片，無法完整辨識。');
+      return { rel, part };
+    });
+    entries.push({ file, doc, targets });
+  }
+  return entries;
+}
+
+async function wordImageParts(zip) {
+  const parts = new Set(zip.file(/^word\/media\//i).map(file => file.name));
+  for (const { targets } of await wordRelationships(zip)) for (const { part } of targets) parts.add(part);
+  if ([...parts].some(part => !/\.(png|jpe?g|bmp|webp|gif)$/i.test(part))) {
+    throw new Error('Word 含目前無法辨識的內嵌圖片格式。請先在 Word 中將這些圖片替換為 PNG 或 JPEG，再重新辨識。');
+  }
+  return [...parts];
+}
+
 async function fromDocx(file,buffer){
   if(!window.mammoth)throw new Error('Word 模組未載入；請確認網路連線後重試。');
   if(!window.JSZip)throw new Error('Word 圖片讀取模組未載入。');
-  const result=await mammoth.extractRawText({arrayBuffer:buffer}),text=result.value||'',zip=await JSZip.loadAsync(buffer),names=Object.keys(zip.files).filter(n=>/^word\/media\/.+\.(png|jpe?g|bmp|webp|gif)$/i.test(n)),badges=[];
+  const result=await mammoth.extractRawText({arrayBuffer:buffer}),text=result.value||'',zip=await JSZip.loadAsync(buffer),names=await wordImageParts(zip),badges=[];
   if(text.trim())badges.push('<span class="badge">Word 文字／數字 · 已抽取文字</span>');
   if(names.length)badges.push('<span class="badge">Word 內嵌圖片 · OCR '+names.length+' 張</span>');
   kindBox.innerHTML=badges.join('')||'<span class="badge">Word 未偵測到可讀文字或圖片</span>';
   const worker=names.length?await makeWorker():null,raster=[];
   for(let i=0;i<names.length;i++){
     status.textContent='正在 OCR Word 圖片 '+(i+1)+' / '+names.length+'…';
-    const blob=await zip.file(names[i]).async('blob'),bitmap=await createImageBitmap(blob),scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
-    const ocrData=await PrivacyOCR.scan(canvas,worker);raster.push({canvas,ocrData,textRectangles:[],rectangles:rectanglesFromOcr(ocrData,canvas.width,canvas.height,canvas),widthPoints:canvas.width*.75,heightPoints:canvas.height*.75,label:'圖片 '+(i+1),mediaPath:names[i]});bitmap.close()
+    const blob=await zip.file(names[i]).async('blob'),bitmap=await createImageBitmap(blob);
+    try {
+      const scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const ocrData=await PrivacyOCR.scan(bitmap,worker),sx=canvas.width/bitmap.width,sy=canvas.height/bitmap.height;
+      ocrData.privacyBoxes=ocrData.privacyBoxes.map(box=>({...box,x:box.x*sx,y:box.y*sy,w:box.w*sx,h:box.h*sy}));
+      raster.push({canvas,ocrData,textRectangles:[],rectangles:rectanglesFromOcr(ocrData),widthPoints:canvas.width*.75,heightPoints:canvas.height*.75,label:'圖片 '+(i+1),mediaPath:names[i]});
+    } finally { bitmap.close(); }
   }
   return{text,pages:raster,hasImages:names.length>0}
 }
 async function redactedDocxText(file){const zip=await JSZip.loadAsync(await file.arrayBuffer()),stories=Object.keys(zip.files).filter(name=>/^word\/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/i.test(name));for(const name of stories){const entry=zip.file(name);if(entry)zip.file(name,redactWordXml(await entry.async('string')))}const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),result=await mammoth.extractRawText({arrayBuffer:bytes});return result.value||''}
+async function removeWordThumbnail(zip) {
+  const thumbnails = new Set(zip.file(/^docProps\/thumbnail\.[^/]+$/i).map(file => file.name));
+  const root = zip.file('_rels/.rels');
+  if (root) {
+    const ns = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    const doc = new DOMParser().parseFromString(await root.async('string'), 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('Word 封裝連結無法讀取。');
+    const relations = Array.from(doc.getElementsByTagNameNS(ns, 'Relationship')).filter(rel => /\/metadata\/thumbnail$/i.test(rel.getAttribute('Type') || ''));
+    for (const rel of relations) {
+      const url = new URL(rel.getAttribute('Target') || '/', 'https://docx.invalid/');
+      if (url.origin === 'https://docx.invalid' && !/^external$/i.test(rel.getAttribute('TargetMode') || '')) {
+        thumbnails.add(decodeURIComponent(url.pathname.slice(1)));
+      }
+      rel.remove();
+    }
+    if (relations.length) zip.file(root.name, new XMLSerializer().serializeToString(doc));
+  }
+  if (!thumbnails.size) return;
+  for (const name of thumbnails) zip.remove(name);
+  const types = zip.file('[Content_Types].xml');
+  if (!types) return;
+  const ns = 'http://schemas.openxmlformats.org/package/2006/content-types';
+  const doc = new DOMParser().parseFromString(await types.async('string'), 'application/xml');
+  for (const item of Array.from(doc.getElementsByTagNameNS(ns, 'Override'))) {
+    const name = decodeURIComponent((item.getAttribute('PartName') || '').slice(1));
+    if (thumbnails.has(name)) item.remove();
+  }
+  zip.file(types.name, new XMLSerializer().serializeToString(doc));
+}
 async function buildRedactedDocxBlob(file,pages){
   if(!window.JSZip)throw new Error('Word 輸出模組未載入。');
   if(!file)throw new Error('找不到原始 Word 檔案。');
   const zip=await JSZip.loadAsync(await file.arrayBuffer()),stories=Object.keys(zip.files).filter(name=>/^word\/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/i.test(name));
+  await removeWordThumbnail(zip);
   for(const name of stories){const xml=await zip.file(name).async('string');zip.file(name,redactWordXml(xml))}
+  const relationships = pages.length ? await wordRelationships(zip) : [];
+  const changedRelationships = new Set();
   let contentTypesChanged=false;
   for(const page of pages){
     if(!page.mediaPath||!zip.file(page.mediaPath))continue;
@@ -337,8 +404,17 @@ async function buildRedactedDocxBlob(file,pages){
     full.width=bitmap.width;full.height=bitmap.height;full.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
     const ext=(page.mediaPath.split('.').pop()||'').toLowerCase(),keep=ext==='png'||ext==='jpg'||ext==='jpeg',mime=ext==='jpg'||ext==='jpeg'?'image/jpeg':'image/png',targetBase=keep?page.mediaPath:page.mediaPath.replace(/\.[^.]+$/,'-privacy.png');let target=targetBase;for(let n=1;!keep&&zip.file(target);n++)target=targetBase.replace(/\.png$/,'-'+n+'.png');const canvas=maskedCanvas(page,full),data=canvas.toDataURL(mime,mime==='image/jpeg' ? 0.96 : undefined).split(',')[1];
     zip.file(target,data,{base64:true});
-    if(target!==page.mediaPath){const oldBase=page.mediaPath.split('/').pop(),newBase=target.split('/').pop(),rels=Object.keys(zip.files).filter(name=>/^word\/(?:.+\/)?_rels\/[^/]+\.rels$/i.test(name));for(const relName of rels){const relZip=zip.file(relName);if(!relZip)continue;const doc=new DOMParser().parseFromString(await relZip.async('string'),'application/xml'),relNs='http://schemas.openxmlformats.org/package/2006/relationships';let changed=false;for(const rel of Array.from(doc.getElementsByTagNameNS(relNs,'Relationship'))){const relTarget=rel.getAttribute('Target')||'';if(relTarget.split('/').pop()===oldBase){rel.setAttribute('Target',relTarget.slice(0,relTarget.length-oldBase.length)+newBase);changed=true}}if(changed)zip.file(relName,new XMLSerializer().serializeToString(doc))}zip.remove(page.mediaPath);contentTypesChanged=true}
+    if(target!==page.mediaPath){
+      const newTarget = '/' + target.split('/').map(encodeURIComponent).join('/');
+      for (const entry of relationships) for (const { rel, part } of entry.targets) {
+        if (part !== page.mediaPath) continue;
+        rel.setAttribute('Target', newTarget);
+        changedRelationships.add(entry);
+      }
+      zip.remove(page.mediaPath);contentTypesChanged=true;
+    }
   }
+  for (const { file, doc } of changedRelationships) zip.file(file.name, new XMLSerializer().serializeToString(doc));
   if(contentTypesChanged){const entry=zip.file('[Content_Types].xml');if(entry){const doc=new DOMParser().parseFromString(await entry.async('string'),'application/xml'),ns='http://schemas.openxmlformats.org/package/2006/content-types',hasPng=Array.from(doc.getElementsByTagNameNS(ns,'Default')).some(x=>(x.getAttribute('Extension')||'').toLowerCase()==='png');if(!hasPng){const item=doc.createElementNS(ns,'Default');item.setAttribute('Extension','png');item.setAttribute('ContentType','image/png');doc.documentElement.insertBefore(item,doc.documentElement.firstChild);zip.file('[Content_Types].xml',new XMLSerializer().serializeToString(doc))}}}
   return await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'});
 }
@@ -360,7 +436,7 @@ async function processFile(file){
     status.className='status ok';status.textContent=sourceKind==='PDF'?'PDF 已保留原始頁面版面；請檢查每頁預覽後下載。':sourceText.trim()&&rasterPages.length?'Word 文字與圖片已處理；下載會保留原文件格式與表格。':rasterPages.length?'Word 圖片已處理；確認預覽後可下載保留原格式的文件。':'Word 文字已處理；下載會保留原文件格式與表格。'
   }catch(e){if(run!==processRunId)return;status.className='status error';status.textContent=e&&e.message?e.message:'檔案處理失敗。';textPreview.textContent='無法產生安全的隱私化副本。請改用其他格式或圖片工具。';imagePreview.textContent='無法產生安全的頁面預覽。';download.disabled=true;downloadLayoutPdf.disabled=true;downloadWordImages.disabled=true}finally{if(run===processRunId)busy=false}
 }
-async function refreshImageOutput(){if(!rasterPages.length)return;const review=$('#pdfReview');review.checked=false;review.disabled=true;downloadLayoutPdf.disabled=true;downloadWordImages.disabled=true;if(sourceKind==='Word'&&sourceText.trim())download.disabled=true;status.className='status';status.textContent='正在更新圖片遮蔽預覽…';try{rasterPages.forEach(page=>{page.rectangles=(page.textRectangles||[]).concat(rectanglesFromOcr(page.ocrData||{},page.canvas.width,page.canvas.height))});outputBlob=null;renderRasterPreview();status.className='status ok';status.textContent='圖片遮蔽預覽已更新；請檢查後勾選確認。'}catch(error){outputBlob=null;status.className='status error';status.textContent=error&&error.message?error.message:'無法更新圖片遮蔽預覽。'}finally{review.disabled=false}}
+async function refreshImageOutput(){if(!rasterPages.length)return;const review=$('#pdfReview');review.checked=false;review.disabled=true;downloadLayoutPdf.disabled=true;downloadWordImages.disabled=true;if(sourceKind==='Word'&&sourceText.trim())download.disabled=true;status.className='status';status.textContent='正在更新圖片遮蔽預覽…';try{rasterPages.forEach(page=>{page.rectangles=(page.textRectangles||[]).concat(rectanglesFromOcr(page.ocrData||{}))});outputBlob=null;renderRasterPreview();status.className='status ok';status.textContent='圖片遮蔽預覽已更新；請檢查後勾選確認。'}catch(error){outputBlob=null;status.className='status error';status.textContent=error&&error.message?error.message:'無法更新圖片遮蔽預覽。'}finally{review.disabled=false}}
 fileInput.addEventListener('change',e=>processFile(e.target.files&&e.target.files[0]));
 document.querySelectorAll('input[name="mode"]').forEach(x=>x.addEventListener('change',async()=>{if(sourceText){map=new Map();counters={name:0,id:0,phone:0,address:0,dob:0};const previewText=sourceKind==='Word'?await redactedDocxText(sourceFile):sourceText;showOutput(redactText(previewText),sourceKind,sourceFile&&sourceFile.name);if(sourceKind==='Word'&&rasterPages.length)download.disabled=!$('#pdfReview').checked;if(sourceKind==='PDF'&&rasterPages.length){$('#pdfReview').checked=false;downloadLayoutPdf.disabled=true;renderRasterPreview()}status.textContent=rasterPages.length?'文字／數字預覽已更新；請重新檢查頁面預覽。':'文字／數字預覽已更新。'}}));
 document.querySelectorAll('[data-image-field]').forEach(x=>x.addEventListener('change',()=>refreshImageOutput()));
