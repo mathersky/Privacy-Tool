@@ -1,0 +1,146 @@
+﻿[
+  {
+    "path": "audio-export.js",
+    "sha256": "72f325e84ffc88730192de6cf664a70fc1a17eb06314037b4e113df35ce6bb47"
+  },
+  {
+    "path": "document.html",
+    "sha256": "a13ade39ae6685ed0c0765ccef18835d08ba6c97fb2f3972c3423d17289f9aea"
+  },
+  {
+    "path": "editor.css",
+    "sha256": "9b86c70856dddcb29cb4d8f7984978d0a357e096b5b18db1b5b1ecee8c143c3a"
+  },
+  {
+    "path": "excel.html",
+    "sha256": "8b2cc881ca304330c3549bcc3a390e05e446c02ed92b0600e741a6fb56b68e41"
+  },
+  {
+    "path": "index.html",
+    "sha256": "ce26bf2a995cf6f18f62c321c0c7fb47df11c19532b5e13df6408a6985e5aa39"
+  },
+  {
+    "path": "privacy_tool.ico",
+    "sha256": "ffbeeb6e2675e4dfbe2c428614c4d17c9cbc3738ed1e414b2e489d55f3aea816"
+  },
+  {
+    "path": "recognition.js",
+    "sha256": "6266941dd577b9b55654fbdaad06358045b168bc69c07fd91ead6ca6dafb0fdf"
+  },
+  {
+    "path": "vendor/SOURCES.txt",
+    "sha256": "77c4ff0b83f001c929bfc53b6480193b33df0b737087090efc5e1fbc9b1ecc79"
+  },
+  {
+    "path": "vendor/chi_tra.traineddata.gz",
+    "sha256": "11fe2610dab05d8a880d02f193ce70203f4c4bbe061b987d5529a2c038a22743"
+  },
+  {
+    "path": "vendor/eng.traineddata.gz",
+    "sha256": "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91"
+  },
+  {
+    "path": "vendor/ffmpeg-LICENSE.txt",
+    "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+  },
+  {
+    "path": "vendor/ffmpeg-NOTICE.txt",
+    "sha256": "f938461188dbb310984bca7e55a4efa83e19cccaab5d1c83d6e23376f8ae5d56"
+  },
+  {
+    "path": "vendor/ffmpeg-core.js",
+    "sha256": "b266ab5b952555881dd6310663986994a182acb2b7ff25cf10a25f7a37ac2b21"
+  },
+  {
+    "path": "vendor/ffmpeg-core.wasm",
+    "sha256": "9f57947a5bd530d8f00c5b3f2cb2a3492faa7e5d823315342d6a8656d0a6b7b7"
+  },
+  {
+    "path": "vendor/jszip-LICENSE.txt",
+    "sha256": "566c953c6090b1218ca6217dd7359d45dde46581968586dc607d59a78af6a9c4"
+  },
+  {
+    "path": "vendor/jszip.min.js",
+    "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e"
+  },
+  {
+    "path": "vendor/mammoth-LICENSE.txt",
+    "sha256": "6663bbd049205d38a496ccacb412a151980b444627d38de218b3b809aef330f1"
+  },
+  {
+    "path": "vendor/mammoth.browser.min.js",
+    "sha256": "deb07bf230d1cb3e190bc5adc6743f35c6531b6571d1e5469b24f452a7f0f4ab"
+  },
+  {
+    "path": "vendor/mediabunny-LICENSE.txt",
+    "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+  },
+  {
+    "path": "vendor/mediabunny.min.mjs",
+    "sha256": "8956dc497ab62d62eff6694fc667b92ff4b3c48299e57ca960e93e05e63595e2"
+  },
+  {
+    "path": "vendor/pdf-fonts.zip",
+    "sha256": "8ff88a399934ad05991d0cf3ef35645bbb13b88f602226f9bc38072c77562728"
+  },
+  {
+    "path": "vendor/pdf-lib-LICENSE.txt",
+    "sha256": "f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb"
+  },
+  {
+    "path": "vendor/pdf-lib.min.js",
+    "sha256": "0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e3bc694f"
+  },
+  {
+    "path": "vendor/pdf.min.js",
+    "sha256": "5b5799e6f8c680663207ac5b42ee14eed2a406fa7af48f50c154f0c0b1566946"
+  },
+  {
+    "path": "vendor/pdf.worker.min.js",
+    "sha256": "feabdf309770ed24bba31a5467836cdc8cf639c705af27d52b585b041bb8527b"
+  },
+  {
+    "path": "vendor/pdfjs-dist-LICENSE.txt",
+    "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+  },
+  {
+    "path": "vendor/tesseract-core-lstm.wasm.js",
+    "sha256": "8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa"
+  },
+  {
+    "path": "vendor/tesseract-core-simd-lstm.wasm.js",
+    "sha256": "ce20eda9533cbed1e6c2b4276fbae1e0adc61b6754b5513084be601787b457cf"
+  },
+  {
+    "path": "vendor/tesseract.js-LICENSE.txt",
+    "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+  },
+  {
+    "path": "vendor/tesseract.js-core-LICENSE.txt",
+    "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+  },
+  {
+    "path": "vendor/tesseract.min.js",
+    "sha256": "a8e29918d098b2b06e1012bdaeffb4aec0445c5d5654709023e0bd1f442a80e8"
+  },
+  {
+    "path": "vendor/worker.min.js",
+    "sha256": "aca1229639fc9907d86f96e825955a2b7c5716d17f3bc3acd71f9c7ab66181fc"
+  },
+  {
+    "path": "vendor/xlsx-LICENSE.txt",
+    "sha256": "4d2a38ac35cda06a555c84074a819d413339cd3691b822cae50f8f322fe01f64"
+  },
+  {
+    "path": "vendor/xlsx.full.min.js",
+    "sha256": "c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99"
+  },
+  {
+    "path": "video.js",
+    "sha256": "1843625e644dc7321a349e585aeecc02e1f88e160b29880f41e72a9b9112147b"
+  },
+  {
+    "path": "啟動工具.py",
+    "sha256": "d1d267b64192d2bb5e17e5971eaa11d4f0444db01615b192ab6465c10f6344e0"
+  }
+]

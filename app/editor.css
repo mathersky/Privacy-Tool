@@ -1,0 +1,22 @@
+.mode-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.mode-tab[data-tab="video"]{--tab-bg:#f2eafe;--tab-fg:#614482;--tab-border:#cbb2e8}
+body[data-mode="image"] main.shell,body[data-mode="video"] main.shell{width:calc(100% - clamp(16px,3vw,56px))}
+#viewer.active{height:clamp(300px,65vh,1200px);min-height:0}
+#videoWorkspace{padding:clamp(10px,1.5vw,24px);background:#f5effc;border-color:#d8c8ec;color:#41394b}
+#videoWorkspace [hidden],#videoWorkspace[hidden]{display:none!important}
+.vhead,.vcontrols,.vtools,.vnav,.vexport{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.vhead{justify-content:space-between}.vhead h2{margin:0}.vcontrols{justify-content:space-between}
+.vcontrols fieldset{display:flex;flex-wrap:wrap;gap:12px;border:1px solid #d6c7e6;border-radius:10px;padding:6px 12px}
+#videoWorkspace button,#vStyle{border:1px solid #cbb9dd;border-radius:8px;background:#fff;padding:7px 13px;color:#49345e;cursor:pointer}
+#videoWorkspace button:disabled{opacity:.46;cursor:default}#videoWorkspace #vExport{background:#654282;color:white}
+#vViewer{height:clamp(240px,55vh,1100px);display:grid;place-items:center;min-width:0;min-height:0;border:1px solid #d6c9e0;background:#eae3f1;border-radius:10px;overflow:hidden}
+#vCanvas{max-width:none;touch-action:none;display:block}#vSeek{flex:1;min-width:50px}#vPosition{font-variant-numeric:tabular-nums}
+#vStatus{margin:8px 0}.vexport{justify-content:flex-end}body.focus-edit{overflow:hidden}
+#videoWorkspace.focused,#imageWorkspace .stage-card.focused{position:fixed;inset:0;z-index:1500;width:auto;height:100dvh;max-height:none;margin:0;border-radius:0;box-sizing:border-box;display:flex;flex-direction:column;overflow:auto}
+#videoWorkspace.focused #vViewer{flex:1 1 auto;height:0;min-height:80px}#videoWorkspace.focused .vcontrols,#videoWorkspace.focused .vexport{display:none}
+#imageWorkspace .stage-card.focused .stage-body{display:flex;flex:1;min-height:0;flex-direction:column;padding:8px}
+#imageWorkspace .stage-card.focused #viewer.active{flex:1;min-height:80px;height:0;max-height:none;padding:3px}
+#imageWorkspace .stage-card.focused .stage-top{padding:6px 14px}#imageWorkspace .stage-card.focused .progress-wrap{display:none}
+@media(max-width:650px){.vcontrols{align-items:flex-start}.vcontrols fieldset{gap:5px}#vPosition{width:100%}.vtools,.vnav{gap:5px}#videoWorkspace button{padding:5px 8px}}
+
+#documentToolFrame.doc-drawing-frame{position:fixed;inset:0;z-index:1400;width:100vw;height:100dvh;border:0}
