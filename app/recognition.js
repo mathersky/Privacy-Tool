@@ -1063,6 +1063,106 @@ async function scanIdAreas(native, worker, identity) {
   return results;
 }
 
+function fillIdColumnGaps(canvas, complete) {
+  if (complete.length < 4) return [];
+  const centerX = box => box.x + box.w / 2;
+  const centerY = box => box.y + box.h / 2;
+  const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  const columns = [];
+  // Prefer the tighter pass when two boxes describe the same cell. Some
+  // OCR layouts include part of a nearby row in an otherwise correct word box.
+  const anchors = [];
+  for (const box of complete.slice().sort((a, b) => a.h - b.h)) {
+    if (!anchors.some(other => Math.abs(centerX(box) - centerX(other)) <= other.w * .16 &&
+      Math.abs(centerY(box) - centerY(other)) <= Math.max(2, other.h * .5))) anchors.push(box);
+  }
+  for (const box of anchors) {
+    const column = columns.find(({ first }) => Math.abs(centerX(first) - centerX(box)) <= first.w * .18 &&
+      box.w >= first.w * .73 && box.w <= first.w * 1.36 && box.h >= first.h * .5 && box.h <= first.h * 2);
+    if (column) column.rows.push(box);
+    else columns.push({ first: box, rows: [box] });
+  }
+
+  const added = [];
+  for (const { rows } of columns) {
+    if (rows.length < 4) continue;
+    rows.sort((a, b) => centerY(a) - centerY(b));
+    const typicalHeight = median(rows.map(box => box.h));
+    const typicalWidth = median(rows.map(box => box.w));
+    // OCR passes can put slightly different boxes on the same physical row.
+    const distinct = rows.filter((box, i) => i === 0 || centerY(box) - centerY(rows[i - 1]) > typicalHeight * .65);
+    if (distinct.length < 4) continue;
+    const gaps = distinct.slice(1).map((box, i) => centerY(box) - centerY(distinct[i]));
+    const spacing = gaps.filter(gap => gap >= typicalHeight * 1.25).sort((a, b) => a - b)
+      .find(gap => gaps.filter(other => Math.abs(other - gap) <= gap * .17).length >= 2);
+    if (spacing === undefined) continue;
+    const pitch = median(gaps.filter(gap => Math.abs(gap - spacing) <= spacing * .17));
+    const regular = gap => Math.abs(gap - pitch) <= pitch * .17;
+
+    // A complete word in a confirmed column can survive even if the OCR line
+    // accidentally joins it to the adjacent cell or invents an extra glyph.
+    distinct.forEach((box, i) => {
+      if (!regular(gaps[i - 1]) && !regular(gaps[i])) return;
+      const horizontalPad = Math.max(2, box.w * .05);
+      const x = Math.max(0, box.x - horizontalPad), y = Math.max(0, box.y - 2);
+      const right = Math.min(canvas.width, box.x + box.w + horizontalPad);
+      const bottom = Math.min(canvas.height, box.y + box.h + 2);
+      added.push({ x, y, w: right - x, h: bottom - y, kind: 'id', source: 'auto' });
+    });
+
+    for (let i = 0; i < gaps.length; i++) {
+      if (Math.abs(gaps[i] - pitch * 2) > pitch * .22 || !regular(gaps[i - 1]) && !regular(gaps[i + 1])) continue;
+      const previous = distinct[i], next = distinct[i + 1];
+      const middleY = (centerY(previous) + centerY(next)) / 2;
+      const xPad = Math.max(4, Math.min(12, typicalWidth * .12));
+      const yRadius = Math.min(pitch * .43, typicalHeight * .68 + 1);
+      const x = Math.max(0, Math.floor(Math.min(previous.x, next.x) - xPad));
+      const right = Math.min(canvas.width, Math.ceil(Math.max(previous.x + previous.w, next.x + next.w) + xPad));
+      const y = Math.max(0, Math.floor(middleY - yRadius));
+      const bottom = Math.min(canvas.height, Math.ceil(middleY + yRadius));
+      if (right <= x || bottom <= y) continue;
+      const box = { x, y, w: right - x, h: bottom - y, kind: 'id', source: 'auto' };
+      if (hasIdCellInk(canvas, box, typicalWidth, typicalHeight)) added.push(box);
+    }
+  }
+  return added;
+}
+
+function idWordAnchors(lines, scale) {
+  const anchors = [];
+  for (const line of lines) for (const word of line.words || []) {
+    const text = String(word.text || '').normalize('NFKC').trim().toUpperCase();
+    const { x0, y0, x1, y1 } = word.bbox || {};
+    if (!/^[A-Z][1289]\d{8}$/.test(text) || ![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) continue;
+    anchors.push({ x: x0 * scale, y: y0 * scale, w: (x1 - x0) * scale, h: (y1 - y0) * scale });
+  }
+  return anchors;
+}
+
+function hasIdCellInk(canvas, box, typicalWidth, typicalHeight) {
+  const { x, y, w, h } = box;
+  const { data } = canvas.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h);
+  let left = w, right = -1, top = h, bottom = -1, count = 0;
+  for (let row = 0; row < h; row++) {
+    const luminance = Array.from({ length: w }, (_, col) => {
+      const i = (row * w + col) * 4;
+      return .299 * data[i] + .587 * data[i + 1] + .114 * data[i + 2];
+    });
+    // Compare to each row's background so a dark selection bar is not mistaken for ink.
+    const background = luminance.slice().sort((a, b) => a - b)[Math.floor(w / 2)];
+    const contrasting = [];
+    for (let col = 0; col < w; col++) if (Math.abs(luminance[col] - background) >= 22) contrasting.push(col);
+    if (!contrasting.length || contrasting.length > w * .7) continue;
+    left = Math.min(left, contrasting[0]);
+    right = Math.max(right, contrasting.at(-1));
+    top = Math.min(top, row);
+    bottom = Math.max(bottom, row);
+    count += contrasting.length;
+  }
+  return right - left + 1 >= typicalWidth * .62 && bottom - top + 1 >= Math.max(3, typicalHeight * .35) &&
+    count >= Math.max(8, typicalWidth * typicalHeight * .05);
+}
+
 async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, tryId = true } = {}) {
   const { width, height } = native;
   const scale = Math.min(upscale, maxEdge / Math.max(width, height));
@@ -1085,17 +1185,21 @@ async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, t
   grayCtx.drawImage(native, 0, 0, gray.width, gray.height);
 
   const boxes = [];
-  const identity = tryId ? { labels: [], complete: [] } : {};
+  const identity = tryId ? { labels: [], complete: [], tableAnchors: [] } : {};
   const variants = rotated ? [[gray, '11']] : [[gray, '6'], [binary, '11']];
   for (const [canvas, mode] of variants) {
     await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode,
       tessedit_char_whitelist: '', user_defined_dpi: '300' });
     const result = await worker.recognize(canvas, {}, { blocks: true });
     const lines = extractOcrLines(result.data || {});
+    if (tryId) identity.tableAnchors.push(...idWordAnchors(lines, 1 / scale));
     // Each segmentation pass supplies its own reading order and table geometry.
     boxes.push(...detect(lines, 1 / scale, width, height, grid, identity));
   }
-  if (tryId && identity.labels.length) boxes.push(...await scanIdAreas(native, worker, identity));
+  if (tryId) {
+    boxes.push(...fillIdColumnGaps(native, identity.tableAnchors.concat(identity.complete)));
+    if (identity.labels.length) boxes.push(...await scanIdAreas(native, worker, identity));
+  }
   return mergeBoxes(boxes);
 }
 
