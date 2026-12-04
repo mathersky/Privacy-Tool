@@ -129,6 +129,14 @@ def run(args, root, url):
         boxes = detect(ocr_line('Z201003096 A123456789', 96, 90))
         check('two separate IDs on one row', regions_cover(boxes, (96, 90, 253, 114)) and
               regions_cover(boxes, (272, 90, 429, 114)), boxes)
+        for name, text, x0, x1 in (
+            ('missing check digit before a marker', 'Z20100309 M', 165, 322),
+            ('missing check digit before a date', 'Z20100309 1991/06/21', 165, 322),
+            ('missing initial letter before a marker', '201003096 M', 149, 306),
+        ):
+            boxes = detect(label, ocr_line(text, 165, 90))
+            right_edges = [box['x'] + box['w'] for box in boxes if box['kind'] == 'id']
+            check(name, regions_cover(boxes, (x0, 90, x1, 114)) and max(right_edges, default=0) <= 325, boxes)
 
         for name, options in (
             ('clear synthetic card', {}), ('spaced head and check digit', {'separated': True}),

@@ -105,9 +105,9 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     const padY = bbox.taiwanId ? Math.max(3, Math.min(12, textHeight * .19)) : kind === 'name' || kind === 'phone'
       ? Math.max(2, Math.min(6, textHeight * .12))
       : Math.max(1, Math.min(3, image.naturalHeight * .0018));
-    const x = Math.max(0, bbox.left * bbox.scale - padX);
+    const x = Math.max(0, bbox.left * bbox.scale - padX, (bbox.limitLeft ?? -Infinity) * sourceScale);
     const y = Math.max(0, bbox.top * bbox.scale - padY);
-    const right = Math.min(image.naturalWidth, bbox.right * bbox.scale + padX);
+    const right = Math.min(image.naturalWidth, bbox.right * bbox.scale + padX, (bbox.limitRight ?? Infinity) * sourceScale);
     const bottom = Math.min(image.naturalHeight, bbox.bottom * bbox.scale + padY);
     const candidate = { id: ++idCounter, kind, source: 'auto', confidence, x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
     const duplicate = ocrCandidates.find(existing => existing.kind === kind &&
@@ -386,7 +386,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       else rows.push({ anchor: glyph.box, entries: [glyph] });
     }
 
-    function scanNumber(run) {
+    function scanNumber(run, before, after) {
       const text = run.map(({ char }) => char).join('');
       const box = unionEntryBoxes({ entries: run }, run.map((_, i) => i));
       const height = heightOf(box);
@@ -401,7 +401,6 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       const firstAlternatives = leading ? text[0] : ({ 0: 'O', 1: 'IL', 2: 'Z', 5: 'S', 6: 'G', 8: 'B' }[text[0]] || '');
       if (run.length === 10 && !firstAlternatives) return;
       const rawDigits = missingFirst ? text : text.slice(1);
-      if (identity.fromLabel && (rawDigits.match(/\d/g) || []).length < 7) return;
       const hidden = /[*○●□?]/.test(rawDigits);
       if (hidden && (!labelled || !leading || (rawDigits.match(/\d/g) || []).length < 2)) return;
       const digits = [...rawDigits].map(char => digitLookalikes[char] || char).join('').replace(/[*○●□?]/g, '0');
@@ -411,33 +410,48 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       if (replacements > (labelled ? 4 : 2)) return;
       const checksum = !hidden && run.length === 10 && [...firstAlternatives].some(first => validTaiwanId(first + digits));
       if (!labelled && (run.length !== 10 || replacements && !checksum)) return;
+      if (identity.fromLabel && !checksum && (rawDigits.match(/\d/g) || []).length < 7) return;
 
       if (run.length === 9) {
         const widths = run.map(({ box }) => box.right - box.left).sort((a, b) => a - b);
         const steps = run.slice(1).map(({ box }, i) => box.left - run[i].box.left).sort((a, b) => a - b);
         const step = Math.max(widths[4], Math.min(height * 1.25, steps[4]));
-        if (missingFirst) box.left -= step;
-        else box.right += step;
+        if (missingFirst) {
+          box.left -= step;
+          if (before) box.limitLeft = before.box.right;
+        } else {
+          box.right += step;
+          if (after) box.limitRight = after.box.left;
+        }
       }
       const confidence = Math.min(...run.map(glyph => glyph.confidence ?? 75));
       addCandidate('id', { ...box, scale, taiwanId: true }, checksum || labelled ? confidence : Math.min(confidence, 50));
       if (run.length === 10) identity.complete?.push({ x: box.left * scale, y: box.top * scale,
         w: (box.right - box.left) * scale, h: height * scale });
+      return true;
     }
 
     function scanRun(run) {
-      if (run.length === 9 || run.length === 10) {
+      if (run.length === 9) {
         scanNumber(run);
         return;
       }
-      if (run.length < 11) return;
+      if (run.length < 10) return;
       // A nearby word or another ID can share the same OCR line. Only use a
       // segment with real spacing, punctuation, or a rule at its boundary.
       const boundary = (before, after) => !before || !after || after.delimiterBefore ||
         /^[|!]$/.test(before.char) || /^[|!]$/.test(after.char) ||
         after.box.left - before.box.right >= Math.max(7, Math.min(heightOf(before.box), heightOf(after.box)) * .43);
+      const complete = new Set();
       for (let i = 0; i + 10 <= run.length; i++) {
-        if (boundary(run[i - 1], run[i]) && boundary(run[i + 9], run[i + 10])) scanNumber(run.slice(i, i + 10));
+        if (!boundary(run[i - 1], run[i]) || !boundary(run[i + 9], run[i + 10])) continue;
+        const slice = run.slice(i, i + 10);
+        if (scanNumber(slice)) slice.forEach(glyph => complete.add(glyph));
+      }
+      for (let i = 0; i + 9 <= run.length; i++) {
+        if (!boundary(run[i - 1], run[i]) || !boundary(run[i + 8], run[i + 9])) continue;
+        const slice = run.slice(i, i + 9);
+        if (!slice.some(glyph => complete.has(glyph))) scanNumber(slice, run[i - 1], run[i + 9]);
       }
     }
 
