@@ -5,7 +5,7 @@
   },
   {
     "path": "document.html",
-    "sha256": "fc763b1b05c1592869d3bcbba1ede0be46da87caa2217646f38f9df64a5ff77c"
+    "sha256": "766acab429cfd6c723534a325b8b85039966a456c427c181afc6ebbdbdd45213"
   },
   {
     "path": "editor.css",
@@ -25,7 +25,7 @@
   },
   {
     "path": "recognition.js",
-    "sha256": "2ad716c9a7e7678bf65838e6602d917c5423a5f5d8628eb54a44d65a89a87a9a"
+    "sha256": "496e8e4048c446ddb2f3aa948ee411d37506e14ea3e9ac04c0a78bd6c5d107b8"
   },
   {
     "path": "vendor/SOURCES.txt",

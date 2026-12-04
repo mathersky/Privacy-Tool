@@ -48,9 +48,21 @@ def create_fixtures(root):
     draw.text((30, 126), "ISSUE DATE: 2024-12-31", font=font, fill="black")
     image.save(root / "form.png")
     image.transpose(Image.Transpose.ROTATE_90).save(root / "sideways.png")
+    image.transpose(Image.Transpose.ROTATE_180).save(root / "upside-down.png")
+    image.transpose(Image.Transpose.ROTATE_270).save(root / "other-side.png")
+    names = Image.new("RGB", (800, 160), "white")
+    draw = ImageDraw.Draw(names)
+    draw.text((30, 22), "PATIENT NAME: " + john, font=font, fill="black")
+    draw.text((30, 75), "DOB: 1990/01/02", font=font, fill="black")
+    names.save(root / "patient.png")
     dark = Image.new("RGB", (540, 100), "#111b27")
     ImageDraw.Draw(dark).text((22, 24), "MRN: 000-123456", font=font, fill="#d3e2ef")
     dark.save(root / "dark.png")
+    desktop = Image.new("RGB", (800, 640), "#111b27")
+    card = ImageDraw.Draw(desktop)
+    card.rectangle((40, 250, 560, 362), fill="white")
+    card.text((65, 280), "MRN: 000-123456", font=font, fill="black")
+    desktop.save(root / "light-card.png")
 
     large = Image.new("RGB", (3000, 850), "white")
     tiny = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 22)
@@ -100,8 +112,19 @@ def masked(pixel):
 
 def run(args, root, url):
     create_fixtures(root)
-    subprocess.run([args.ffmpeg, "-v", "error", "-framerate", "10", "-i", str(root / "frame-%d.png"),
-                    "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(root / "one-frame.webm")], check=True)
+
+    def encode_video(pattern, name):
+        subprocess.run([args.ffmpeg, "-v", "error", "-framerate", "10", "-i", str(root / pattern),
+                        "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(root / name)], check=True)
+
+    encode_video("frame-%d.png", "one-frame.webm")
+    for i, color in enumerate(("#ffee00", "#00aaff", "#ef4500")):
+        frame = Image.open(root / "dark.png").copy()
+        ImageDraw.Draw(frame).rectangle((485, 70, 515, 90), fill=color)
+        frame.save(root / f"gap-{i}.png")
+    encode_video("gap-%d.png", "gap.webm")
+    Image.new("RGB", (540, 100), "white").save(root / "gap-1.png")
+    encode_video("gap-%d.png", "scene-cut.webm")
     failures = []
 
     def check(name, condition):
@@ -118,10 +141,13 @@ def run(args, root, url):
         page.goto(url + "/index.html")
         page.evaluate("""() => {
             window.scans = [];
+            window.forcedVideoDrop = false;
+            window.videoCalls = 0;
             const scan = PrivacyOCR.scan;
             PrivacyOCR.scan = async (...args) => {
                 const result = await scan(...args);
                 scans.push(result.privacyBoxes);
+                if (forcedVideoDrop && args[2]?.video && ++videoCalls === 2) return {privacyBoxes: []};
                 return result;
             };
         }""")
@@ -130,15 +156,22 @@ def run(args, root, url):
                           ("Taiwan 8-digit landline", "phone", (262, 92), True),
                           ("issue date preserved", "dob", (280, 145), False)]),
             ("sideways.png", [("sideways name coordinates", "name", (40, 760 - 282), True)]),
+            ("upside-down.png", [("upside down name coordinates", "name", (760 - 282, 210 - 40), True)]),
+            ("other-side.png", [("other sideways name coordinates", "name", (210 - 40, 282), True)]),
+            ("patient.png", [("composite English patient-name label", "name", (410, 40), True),
+                             ("next birth-date label was not masked as name", "name", (56, 95), False)]),
             ("dark.png", [("light-on-dark medical record number", "id", (260, 48), True)]),
+            ("light-card.png", [("light card on a dark background", "id", (275, 300), True)]),
         ):
             scans = page.evaluate("scans.length")
             page.locator("#fileInput").set_input_files(root / file)
             page.wait_for_function("count => scans.length > count", arg=scans, timeout=120_000)
             boxes = page.evaluate("scans.at(-1)")
-            print(f"{file} {boxes}", flush=True)
             for name, kind, point, expected in probes:
-                check(name, covered(boxes, kind, point) == expected)
+                passed = covered(boxes, kind, point) == expected
+                check(name, passed)
+                if not passed:
+                    print(f"{file} {boxes}", flush=True)
         page.locator("#fileInput").set_input_files(root / "one-frame.webm")
         page.wait_for_function("!document.querySelector('#vReview').disabled", timeout=120_000)
         counts = [page.locator("#vCount").inner_text()]
@@ -159,6 +192,15 @@ def run(args, root, url):
         if len(raw) == size * 3:
             frame = Image.frombytes("RGB", (540, 100), raw[size:2 * size])
             check("video export removes MRN pixels", max(channel[1] for channel in frame.crop((110, 27, 263, 57)).getextrema()) < 100)
+        for filename, expected in (("gap.webm", 1), ("scene-cut.webm", 0)):
+            page.evaluate("forcedVideoDrop = true; videoCalls = 0")
+            page.locator("#fileInput").set_input_files(root / filename)
+            page.wait_for_function("!document.querySelector('#vReview').disabled", timeout=120_000)
+            page.locator("#vNext").click()
+            page.wait_for_function("document.querySelector('#vPosition').textContent.includes('第 2 / 3')")
+            count = page.locator("#vCount").inner_text()
+            middle_boxes = count.split()[0]
+            check(f"{filename} handles a forced middle-frame OCR miss", middle_boxes == str(expected))
 
         page.goto(url + "/document.html?tab=word")
         page.locator("#file").set_input_files(root / "embedded.docx")

@@ -269,7 +269,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
   }
 
   function nextFieldBoundary(text, from) {
-    const labels = /(?:受檢者姓名|家屬姓名|承辦人|申請人|負責人|人名|病患姓名|患者姓名|病人姓名|個案姓名|監護人姓名|通訊地址|戶籍地址|居住地址|聯絡地址|出生年月日|出生日期|生年月日|身分證字號|身份證字號|身分證號碼|身份證號碼|行動電話|聯絡電話|手機號碼|電話號碼|病歷號|掛號號|姓名|名字|病患|患者|病人|受檢者|身分證|身份證|居留證|統一編號|個人證號|證號|手提電話|市話|電話|手機|地址|住址|生日|年齡|年紀|性別|號碼|用途|檢查日期|疫苗廠牌|\bNAME\b|\bPATIENT\b|\bMRN\b|\bID(?:\s*(?:NO|NUMBER))?\b|\bPHONE\b|\bMOBILE\b|\bTEL\b|\bADDRESS\b|\bDOB\b|\bDATE\s*OF\s*BIRTH\b|\b(?:ISSUE|PRINT|VISIT|EXPIR(?:Y|ATION))\s+DATE\b)/ig;
+    const labels = /(?:受檢者姓名|家屬姓名|承辦人|申請人|負責人|人名|病患姓名|患者姓名|病人姓名|個案姓名|監護人姓名|通訊地址|戶籍地址|居住地址|聯絡地址|出生年月日|出生日期|生年月日|身分證字號|身份證字號|身分證號碼|身份證號碼|行動電話|聯絡電話|手機號碼|電話號碼|病歷號|掛號號|姓名|名字|病患|患者|病人|受檢者|身分證|身份證|居留證|統一編號|個人證號|證號|手提電話|市話|電話|手機|地址|住址|生日|年齡|年紀|性別|號碼|用途|檢查日期|疫苗廠牌|\b(?:PATIENT(?:\s*NAME)?|FULL\s*NAME|NAME|MRN)\b|\bID(?:\s*(?:NO|NUMBER))?\b|\bPHONE\b|\bMOBILE\b|\bTEL\b|\bADDRESS\b|\bDOB\b|\bDATE\s*OF\s*BIRTH\b|\b(?:ISSUE|PRINT|VISIT|EXPIR(?:Y|ATION))\s+DATE\b)/ig;
     let best = text.length;
     let match;
     while ((match = labels.exec(text)) !== null) {
@@ -626,7 +626,7 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
     const commonSurnames = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余盧梁趙顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁卓阮馬董藍石紀姚連馮歐程湯官申嚴鄺鄔殷詹焦牛萬龔巫白田滕覃溫邵錢汪金熊鄒任';
     const compoundSurnames = ['歐陽', '司馬', '諸葛', '上官', '夏侯', '東方', '皇甫', '尉遲', '公孫', '令狐', '慕容', '司徒', '司空'];
     const labels = {
-      name: /(?:受檢者姓名|家屬姓名|病患姓名|患者姓名|病人姓名|個案姓名|民眾姓名|聯絡人(?:姓名)?|監護人(?:姓名)?|代理人(?:姓名)?|承辦人(?:姓名)?|申請人(?:姓名)?|負責人(?:姓名)?|人名|姓名|名字|病患|患者|病人|受檢者|\bNAME\b|\bPATIENT\b)/i,
+      name: /(?:受檢者姓名|家屬姓名|病患姓名|患者姓名|病人姓名|個案姓名|民眾姓名|聯絡人(?:姓名)?|監護人(?:姓名)?|代理人(?:姓名)?|承辦人(?:姓名)?|申請人(?:姓名)?|負責人(?:姓名)?|人名|姓名|名字|病患|患者|病人|受檢者|\b(?:PATIENT(?:\s*NAME)?|FULL\s*NAME|NAME)\b)/i,
       id: /(?:身分證字號|身份證字號|身分證號碼?|身份證號碼?|身分證|身份證|居留證(?:號碼|號)?|統一編號|個人證號|病歷(?:號碼|號)|掛號號碼?|證號|\b(?:MRN|ID(?:\s*(?:NO\.?|NUMBER))?)\b)/i,
       phone: /(?:行動電話|手機號碼?|手機|手提電話|聯絡電話|市話|電話號碼?|電話|\bPHONE\b|\bMOBILE\b|\bTEL\b)/i,
       address: /(?:通訊地址|戶籍地址|居住地址|聯絡地址|地址|住址|\bADDRESS\b)/i,
@@ -666,12 +666,13 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
         const value = findNameValue(segment, commonSurnames, compoundSurnames);
         if (value) addViewRange('name', info, nameView, start, start + value[0].length, scale, confidence);
       
-        else if (!isHeaderLine) {
+        else if (!isHeaderLine && !segment.trim()) {
           const next = candidateNeighbor(infos, index);
           if (next) {
             const latinLabel = /^[A-Z]/.test(nameLabel.match[0]);
             const nextView = latinLabel ? { text: next.text, positions: next.entries.map((_, i) => i) } : compactText(next, char => !/\s/.test(char));
-            const nextName = findNameValue(nextView.text, commonSurnames, compoundSurnames, !latinLabel);
+            const fieldEnd = nextFieldBoundary(nextView.text, 0);
+            const nextName = findNameValue(nextView.text.slice(0, fieldEnd), commonSurnames, compoundSurnames, !latinLabel);
             if (nextName) addViewRange('name', next, nextView, 0, nextName[0].length, scale, next.line.confidence);
           }
         }
@@ -892,11 +893,12 @@ async function scanCanvas(native, worker, maxEdge, upscale, rotated = false) {
   thresholdCtx.putImageData(pixels, 0, 0);
   const grayCtx = gray.getContext('2d');
   grayCtx.imageSmoothingQuality = 'high';
-  grayCtx.filter = `grayscale(1) contrast(1.16)${inverted ? ' invert(1)' : ''}`;
+  grayCtx.filter = `grayscale(1) contrast(1.16)${rotated && inverted ? ' invert(1)' : ''}`;
   grayCtx.drawImage(native, 0, 0, gray.width, gray.height);
 
   const boxes = [];
-  for (const [canvas, mode] of [[gray, '6'], [binary, '11']]) {
+  const variants = rotated ? [[gray, '11']] : [[gray, '6'], [binary, '11']];
+  for (const [canvas, mode] of variants) {
     await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode, user_defined_dpi: '300' });
     const result = await worker.recognize(canvas, {}, { blocks: true });
     const lines = extractOcrLines(result.data || {});
@@ -906,7 +908,7 @@ async function scanCanvas(native, worker, maxEdge, upscale, rotated = false) {
   return mergeBoxes(boxes);
 }
 
-async function scan(image, worker, { video = false, renderedPage = false } = {}) {
+async function scanImage(image, worker, { video = false, renderedPage = false, tryRotation = true } = {}) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
   const native = document.createElement('canvas');
@@ -921,7 +923,7 @@ async function scan(image, worker, { video = false, renderedPage = false } = {})
   ctx.drawImage(image, 0, 0, native.width, native.height);
   const upscale = renderedPage ? 1 : 2;
   const boxes = await scanCanvas(native, worker, maxEdge, upscale);
-  if (!video && !boxes.some(box => (box.confidence ?? 100) >= 60)) {
+  if (!video && tryRotation && !boxes.some(box => (box.confidence ?? 100) >= 60)) {
     const rotated = document.createElement('canvas');
     for (const turn of [1, 3, 2]) {
       const sideways = turn !== 2;
@@ -946,6 +948,13 @@ async function scan(image, worker, { video = false, renderedPage = false } = {})
   const sx = width / native.width;
   const sy = height / native.height;
   return { privacyBoxes: mergeBoxes(boxes).map(box => ({ ...box, x: box.x * sx, y: box.y * sy, w: box.w * sx, h: box.h * sy })) };
+}
+const pendingScans = new WeakMap();
+function scan(image, worker, options) {
+  const previous = pendingScans.get(worker) || Promise.resolve();
+  const result = previous.then(() => scanImage(image, worker, options));
+  pendingScans.set(worker, result.then(() => {}, () => {}));
+  return result;
 }
 function worker(logger=()=>{}) {
   const local=name=>new URL('vendor/'+name,location.href).href;
