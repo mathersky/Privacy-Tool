@@ -1,0 +1,1031 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f8f7">
+  <meta name="description" content="在瀏覽器本機辨識並遮蔽截圖中的姓名、身分證字號與其他敏感資料。">
+  <title>隱私工具</title>
+  <script src="vendor/tesseract.min.js"></script>
+  <style>
+    :root {
+      --ink: #173532;
+      --muted: #68807c;
+      --teal: #087f72;
+      --teal-dark: #05695f;
+      --mint: #e4f3ef;
+      --line: #dfe9e6;
+      --paper: #ffffff;
+      --canvas: #f3f7f6;
+      --warm: #f8f4eb;
+      --gold: #c98b35;
+      --danger: #b44d42;
+      --shadow: 0 18px 60px rgba(24, 63, 57, .08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f5f8f7;
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      line-height: 1.55;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    .shell { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    header { padding: 14px 0 8px; }
+    .import-area { display: grid; justify-items: center; gap: 6px; padding: 16px 0 10px; }
+    .import-button { min-width: 272px; min-height: 58px; border-radius: 15px; font-size: 18px; font-weight: 800; box-shadow: 0 10px 25px rgba(8,127,114,.24); }
+    .import-button svg { width: 21px; height: 21px; }
+    .import-hint { color: var(--muted); font-size: 12px; }
+    .mode-tabs { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin: 0 0 18px; padding: 7px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 7px 23px rgba(24,63,57,.06); }
+    .mode-tab { min-height: 48px; border: 1px solid transparent; border-radius: 11px; color: #58736d; background: transparent; font-size: 14px; font-weight: 750; transition: .16s ease; }
+    .mode-tab:hover { background: #f1f8f6; color: var(--teal-dark); }
+    .mode-tab.active { border-color: #75bdb0; color: var(--teal-dark); background: #e8f6f2; box-shadow: inset 0 0 0 1px rgba(8,127,114,.08); }
+    .tool-panel { overflow: hidden; margin-bottom: 20px; padding: 0; }
+    .tool-panel-head { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; border-bottom:1px solid var(--line); }
+    .tool-panel-head h2 { margin:0; }
+    .tool-frame { display:block; width:100%; height:min(78vh,1280px); min-height:660px; border:0; background:#f5f8f7; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .topbar-actions { display:flex; align-items:center; gap:9px; }
+    .btn.update-button { min-height:38px; padding:8px 12px; white-space:nowrap; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 750; letter-spacing: -.02em; }
+    .brandmark { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px; color: white; background: var(--teal); box-shadow: 0 7px 18px rgba(8,127,114,.18); }
+    .brandmark svg { width: 23px; height: 23px; }
+    .local-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #cfe5df; border-radius: 999px; background: #eff8f5; color: #21776e; font-size: 13px; font-weight: 650; }
+    .local-dot { width: 7px; height: 7px; border-radius: 50%; background: #28a88f; box-shadow: 0 0 0 3px rgba(40,168,143,.12); }
+    .mode-tab[data-tab="image"] { --tab-bg:#ffffff; --tab-fg:#425d59; --tab-border:#dfe9e6; }
+    .mode-tab[data-tab="excel"] { --tab-bg:#e9f5eb; --tab-fg:#276b42; --tab-border:#c5dfca; }
+    .mode-tab[data-tab="word"] { --tab-bg:#eaf0ff; --tab-fg:#315be8; --tab-border:#ccd8ff; }
+    .mode-tab[data-tab="pdf"] { --tab-bg:#fff0f5; --tab-fg:#96566e; --tab-border:#efc7d5; }
+    .mode-tab { color:var(--tab-fg); background:var(--tab-bg); }
+    .mode-tab:hover { color:var(--tab-fg); background:var(--tab-bg); filter:brightness(.98); }
+    .mode-tab.active { color:var(--tab-fg); background:var(--tab-bg); border-color:var(--tab-border); box-shadow:inset 0 0 0 1px var(--tab-border); }
+    #toolWorkspace[data-mode="excel"] { background:#f0f8f1; border-color:#c5dfca; }
+    #toolWorkspace[data-mode="word"] { background:#f1f4ff; border-color:#ccd8ff; }
+    #toolWorkspace[data-mode="pdf"] { background:#fff0f5; border-color:#efc7d5; }
+    #toolWorkspace[data-mode="excel"] .tool-frame { background:#f0f8f1; }
+    #toolWorkspace[data-mode="word"] .tool-frame { background:#f1f4ff; }
+    #toolWorkspace[data-mode="pdf"] .tool-frame { background:#fff0f5; }
+    body[data-mode="image"] { background:#ffffff; }
+    body[data-mode="excel"] { background:#f5faf5; }
+    body[data-mode="word"] { background:#f7f8ff; }
+    body[data-mode="pdf"] { background:#fff7fa; }
+    .hero { display: flex; align-items: end; justify-content: space-between; gap: 30px; padding: 25px 0 30px; }
+    .eyebrow { margin: 0 0 9px; color: var(--teal); font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(30px, 4vw, 43px); line-height: 1.12; letter-spacing: -.045em; }
+    .hero-copy { max-width: 570px; margin: 13px 0 0; color: var(--muted); font-size: 15px; }
+    .hero-note { max-width: 245px; padding: 13px 15px; border-left: 3px solid #b9ddd5; color: #506f69; font-size: 13px; }
+    main { padding-bottom: 38px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(315px, .72fr); align-items: start; gap: 20px; }
+    .card { border: 1px solid var(--line); border-radius: 20px; background: var(--paper); box-shadow: var(--shadow); }
+    .stage-card { overflow: hidden; }
+    .stage-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px 15px; border-bottom: 1px solid #edf2f0; }
+    .section-title { display: flex; align-items: center; gap: 11px; }
+    .step { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 9px; background: var(--mint); color: var(--teal); font-size: 12px; font-weight: 800; }
+    h2 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
+    .file-name { max-width: 45%; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+    .stage-body { padding: 18px 20px 20px; }
+    .dropzone {
+      min-height: 190px; display: grid; place-items: center; padding: 26px;
+      border: 1.5px dashed #b9d2cc; border-radius: 16px; background: linear-gradient(145deg, #f9fcfb, #f2f8f6);
+      text-align: center; transition: .18s ease;
+    }
+    .dropzone.dragover { border-color: var(--teal); background: #eaf7f3; transform: scale(.995); }
+    .drop-inner { max-width: 430px; }
+    .upload-icon { display: grid; place-items: center; width: 55px; height: 55px; margin: 0 auto 13px; border: 1px solid #d4e9e3; border-radius: 17px; background: white; color: var(--teal); box-shadow: 0 8px 22px rgba(24,84,72,.07); }
+    .upload-icon svg { width: 25px; height: 25px; }
+    .dropzone h3 { margin: 0; font-size: 16px; }
+    .dropzone p { margin: 7px 0 15px; color: var(--muted); font-size: 13px; }
+    .button-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 10px 15px; border: 1px solid transparent; border-radius: 11px; font-size: 13px; font-weight: 700; transition: .16s ease; }
+    .btn:focus-visible, .style-button:focus-visible, .check-row input:focus-visible + span { outline: 3px solid rgba(8,127,114,.28); outline-offset: 2px; }
+    .btn-primary { color: white; background: var(--teal); box-shadow: 0 6px 14px rgba(8,127,114,.16); }
+    .btn-primary:hover { background: var(--teal-dark); transform: translateY(-1px); }
+    .btn-secondary { border-color: var(--line); color: var(--ink); background: white; }
+    .btn-secondary:hover { border-color: #b6d8d0; background: #f8fcfa; }
+    .btn:disabled { cursor: not-allowed; opacity: .45; transform: none; box-shadow: none; }
+    .btn svg { width: 16px; height: 16px; }
+    #fileInput { display: none; }
+    .viewer { min-height: min(62vh, 560px); max-height: 86vh; display: none; align-items: center; justify-content: center; padding: 16px; border: 1px solid #edf2f0; border-radius: 15px; background-color: var(--canvas); background-image: linear-gradient(45deg,#eaf0ee 25%,transparent 25%),linear-gradient(-45deg,#eaf0ee 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eaf0ee 75%),linear-gradient(-45deg,transparent 75%,#eaf0ee 75%); background-size: 18px 18px; background-position: 0 0,0 9px,9px -9px,-9px 0; overflow: auto; }
+    .viewer.active { display: flex; }
+    canvas { display: block; max-width: 100%; height: auto; border-radius: 4px; box-shadow: 0 5px 24px rgba(23,53,50,.13); touch-action: none; }
+    canvas.draw-mode { cursor: crosshair; }
+    .empty-hint { display: none; color: var(--muted); font-size: 13px; text-align: center; }
+    .empty-hint.show { display: block; }
+    .stage-footer { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 13px; }
+    .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #b6c6c2; }
+    .status-dot.ready { background: #26a68b; }
+    .status-dot.working { background: #d69b44; animation: pulse 1.1s infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .counter { color: #6c827d; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .progress-wrap { display: none; margin-top: 12px; }
+    .progress-wrap.show { display: block; }
+    .progress-track { height: 5px; overflow: hidden; border-radius: 99px; background: #e8efed; }
+    .progress-bar { width: 0%; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#3ba990,#8ccfbe); transition: width .2s ease; }
+    .progress-caption { margin-top: 6px; color: var(--muted); font-size: 11px; }
+    .side { display: grid; gap: 16px; }
+    .settings-card { padding: 18px; }
+    .settings-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; }
+    .settings-heading .step { flex: 0 0 auto; }
+    .settings-subtitle { margin: 0 0 11px; color: var(--muted); font-size: 12px; }
+    .checks { display: grid; gap: 8px; }
+    .check-row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 39px; padding: 8px 10px; border: 1px solid #e8efed; border-radius: 11px; background: #fcfefd; cursor: pointer; }
+    .check-row:hover { border-color: #c3ddd6; }
+    .check-row input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .custom-check { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: 0 0 auto; border: 1.5px solid #b9cbc6; border-radius: 5px; background: white; color: white; }
+    .check-row input:checked + .custom-check { border-color: var(--teal); background: var(--teal); }
+    .custom-check svg { width: 12px; height: 12px; opacity: 0; }
+    .check-row input:checked + .custom-check svg { opacity: 1; }
+    .check-label { font-size: 13px; font-weight: 650; }
+    .check-meta { margin-left: auto; color: #91a29e; font-size: 10px; }
+    .divider { height: 1px; margin: 16px 0; background: #edf2f0; }
+    .style-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .style-button { display: grid; justify-items: center; gap: 7px; min-height: 76px; padding: 10px 5px; border: 1px solid #e3ece9; border-radius: 12px; color: #57706a; background: white; font-size: 11px; font-weight: 650; }
+    .style-button:hover { border-color: #bddbd3; }
+    .style-button.selected { border-color: #53a89a; color: var(--teal-dark); background: #f0f9f6; box-shadow: inset 0 0 0 1px rgba(8,127,114,.08); }
+    .style-swatch { width: 33px; height: 22px; border: 1px solid rgba(25,76,68,.14); border-radius: 6px; background: #263b37; }
+    .style-swatch.mosaic { background: repeating-linear-gradient(90deg,#263b37 0 5px,#76918b 5px 10px), repeating-linear-gradient(0deg,transparent 0 6px,rgba(255,255,255,.2) 6px 11px); background-blend-mode: screen; }
+    .style-swatch.blur { background: linear-gradient(90deg,#81938d,#2c4943,#9cb0a8); filter: blur(.7px); }
+    .hint { margin: 10px 0 0; color: #718780; font-size: 11px; }
+    .mask-list { display: grid; gap: 7px; max-height: 180px; overflow: auto; }
+    .mask-row { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 6px 8px; border: 1px solid #e9efed; border-radius: 9px; background: #fff; }
+    .mask-indicator { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 3px; background: #21a188; }
+    .mask-row.manual .mask-indicator { background: #c9974f; }
+    .mask-title { overflow: hidden; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .mask-detail { margin-left: auto; color: #94a6a1; font-size: 10px; white-space: nowrap; }
+    .remove-mask { display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 auto; border: 0; border-radius: 7px; color: #879993; background: transparent; }
+    .remove-mask:hover { color: var(--danger); background: #fff0ee; }
+    .remove-mask svg { width: 14px; height: 14px; }
+    .empty-list { padding: 12px; border: 1px dashed #dce8e4; border-radius: 10px; color: #8a9d97; font-size: 12px; text-align: center; }
+    .review-row { display: flex; align-items: flex-start; gap: 9px; margin: 13px 0 10px; color: #526d67; font-size: 12px; }
+    .review-row input { margin: 3px 0 0; accent-color: var(--teal); }
+    .wide { width: 100%; }
+    .side-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 9px; }
+    .side-actions .btn { min-height: 39px; padding: 8px; font-size: 12px; }
+    .privacy-card { padding: 15px 17px; border: 1px solid #d9ebe5; border-radius: 16px; background: #eef8f5; }
+    .privacy-card-head { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; color: #246c62; font-size: 13px; font-weight: 750; }
+    .privacy-card-head svg { width: 17px; height: 17px; }
+    .privacy-card p { margin: 0; color: #58766f; font-size: 11px; }
+    .privacy-card .small { margin-top: 6px; color: #6f8983; }
+    .notice { display: flex; gap: 10px; margin: 15px 0 0; padding: 11px 12px; border-radius: 11px; background: #faf7ef; color: #816b45; font-size: 11px; }
+    .notice svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; }
+    footer { padding: 6px 0 27px; color: #8a9a96; font-size: 11px; text-align: center; }
+    @media (max-width: 850px) {
+      .layout { grid-template-columns: 1fr; }
+      .side { grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
+      .privacy-card { grid-column: 1 / -1; }
+    }
+    @media (max-width: 620px) {
+      .shell { width: min(100% - 24px, 540px); }
+      header { padding-top: 15px; }
+      .import-area { padding-top: 12px; }
+      .import-button { min-width: 100%; }
+      .mode-tabs { gap: 4px; padding: 5px; margin-bottom: 13px; }
+      .mode-tab { min-height: 43px; font-size: 12px; }
+      .hero-note { max-width: none; margin-top: 15px; padding: 8px 12px; }
+      .local-pill { font-size: 11px; padding: 7px 9px; }
+      .topbar-actions { gap:5px; }
+      .update-button { min-height:35px; padding:7px 9px; font-size:11px; }
+      .brand { gap: 8px; font-size: 13px; }
+      .brandmark { width: 37px; height: 37px; border-radius: 12px; }
+      .tool-panel-head { padding:12px 14px; }
+      .tool-frame { min-height: 620px; }
+      .stage-top { padding: 15px; }
+      .stage-body { padding: 14px; }
+      .dropzone { min-height: 170px; padding: 18px; }
+      .viewer { min-height: min(55vh, 460px); padding: 10px; }
+      .side { grid-template-columns: 1fr; }
+      .privacy-card { grid-column: auto; }
+      .stage-footer { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+<script src="recognition.js"></script>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body data-mode="image">
+  <header class="shell">
+    <div class="topbar">
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 6v5.3c0 5.1-3.4 8.4-8 10.2-4.6-1.8-8-5.1-8-10.2V6l8-3.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.4 12.2 2.3 2.3 4.9-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span>隱私工具</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="checkUpdateButton" class="btn btn-secondary update-button" type="button">檢查更新</button>
+        <div class="local-pill"><span class="local-dot"></span>本機瀏覽器處理</div>
+      </div>
+    </div>
+    <div class="import-area">
+      <button id="importFileButton" class="btn btn-primary import-button" type="button">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v3A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        匯入檔案
+      </button>
+      <span id="importHint" class="import-hint">匯入後自動判斷格式並切換功能</span>
+    </div>
+    <input id="fileInput" type="file" accept="image/*,video/*,.mp4,.m4v,.mov,.mkv,.webm,.xlsx,.xls,.xlsm,.xlsb,.ods,.csv,.docx,.pdf">
+  </header>
+
+  <main class="shell">
+    <nav id="modeTabs" class="mode-tabs" role="tablist" aria-label="隱私處理功能">
+      <button id="tab-image" class="mode-tab active" type="button" role="tab" aria-controls="imageWorkspace" tabindex="0" aria-selected="true" data-tab="image">圖片</button>
+      <button id="tab-video" class="mode-tab" type="button" role="tab" aria-controls="videoWorkspace" tabindex="-1" aria-selected="false" data-tab="video">影片</button>
+      <button id="tab-excel" class="mode-tab" type="button" role="tab" aria-controls="toolWorkspace" tabindex="-1" aria-selected="false" data-tab="excel">EXCEL</button>
+      <button id="tab-word" class="mode-tab" type="button" role="tab" aria-controls="toolWorkspace" tabindex="-1" aria-selected="false" data-tab="word">WORD</button>
+      <button id="tab-pdf" class="mode-tab" type="button" role="tab" aria-controls="toolWorkspace" tabindex="-1" aria-selected="false" data-tab="pdf">PDF</button>
+    </nav>
+    <section id="videoWorkspace" class="card" role="tabpanel" aria-labelledby="tab-video" hidden>
+      <div class="vhead"><h2>影片隱私遮蔽</h2><span id="vFile"></span></div>
+      <div class="vcontrols">
+        <fieldset id="vKinds"><legend>自動遮蔽</legend><label><input type="checkbox" value="name" checked> 姓名</label><label><input type="checkbox" value="id" checked> 身分證</label><label><input type="checkbox" value="phone" checked> 電話</label><label><input type="checkbox" value="address" checked> 地址</label><label><input type="checkbox" value="dob" checked> 生日</label></fieldset>
+        <label>遮蔽方式 <select id="vStyle"><option value="solid">實色遮蔽</option><option value="mosaic">馬賽克</option><option value="blur">模糊</option></select></label>
+      </div>
+      <div id="vViewer"><p id="vEmpty">從上方匯入影片，或將影片拖到這裡。</p><canvas id="vCanvas" hidden aria-label="目前影格的遮蔽預覽"></canvas></div>
+      <div class="vnav"><button id="vPrev">上一幀</button><input id="vSeek" type="range" min="0" max="0" value="0" step="1" aria-label="選取影格"><button id="vNext">下一幀</button><output id="vPosition">尚未匯入影片</output></div>
+      <div class="vtools"><button id="vManual">放大手動補框</button><button id="vUndo">↶ 上一步</button><button id="vRedo">↷ 下一步</button><span id="vCount"></span></div>
+      <p id="vStatus" role="status">匯入後會逐幀辨識畫面上的個資。只遮蔽畫面，聲音會完整保留。</p>
+      <div class="vexport"><label><input id="vReview" type="checkbox" disabled> 已檢查遮蔽結果</label><button id="vExport" class="btn btn-primary" disabled>下載遮蔽後影片</button></div>
+    </section>
+    <section id="toolWorkspace" class="card tool-panel" role="tabpanel" aria-labelledby="tab-excel" style="display:none">
+      <iframe id="toolFrame" class="tool-frame" title="Excel 隱私處理工具"></iframe><iframe id="documentToolFrame" class="tool-frame" title="Word 與 PDF 隱私處理工具" style="display:none"></iframe>
+    </section>
+    <div class="layout" id="imageWorkspace" role="tabpanel" aria-labelledby="tab-image">
+      <section class="card stage-card" aria-labelledby="stageHeading">
+        <div class="stage-top">
+          <div class="section-title"><span class="step">01</span><h2 id="stageHeading">圖片隱私遮蔽</h2></div>
+          <div id="fileName" class="file-name">尚未選擇圖片</div>
+        </div>
+        <div class="stage-body">
+          <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="選擇或拖曳圖片與文件到這裡">
+            <div class="drop-inner">
+              <div class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v3A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <h3>將圖片拖曳到這裡</h3>
+              <p>支援 PNG、JPG、WEBP；匯入後會自動辨識敏感資料。</p>
+              
+            </div>
+          </div>
+          <div id="viewer" class="viewer" aria-label="圖片遮蔽預覽">
+            <canvas id="imageCanvas" aria-label="已遮蔽的圖片預覽"></canvas>
+          </div>
+          <div id="emptyHint" class="empty-hint">正在載入圖片…</div>
+          <div class="stage-footer">
+            <div class="status"><span id="statusDot" class="status-dot"></span><span id="statusText">請匯入圖片或文件開始</span></div>
+            <div id="maskCount" class="counter">0 個遮蔽區</div>
+          </div>
+          <div id="progressWrap" class="progress-wrap" aria-live="polite">
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+            <div id="progressCaption" class="progress-caption">準備辨識…</div>
+          </div>
+          <div class="button-row" style="justify-content:flex-start;margin-top:14px">
+
+            <button id="manualButton" class="btn btn-secondary" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none"><path d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+              手動補框
+            </button>
+            <button id="undoButton" class="btn btn-secondary" type="button" disabled title="復原上一個遮蔽框">↶ 上一步</button>
+            <button id="redoButton" class="btn btn-secondary" type="button" disabled title="重做已復原的遮蔽框">↷ 下一步</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side" aria-label="隱私遮蔽設定">
+        <section class="card settings-card">
+          <div class="settings-heading"><span class="step">02</span><h2>選擇遮蔽加護</h2></div>
+          <p class="settings-subtitle">只框選敏感文字範圍，不會遮住同一行的其他欄位</p>
+          <div id="categoryChecks" class="checks">
+            <label class="check-row"><input type="checkbox" data-category="name" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">姓名</span><span class="check-meta">預設</span></label>
+            <label class="check-row"><input type="checkbox" data-category="id" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">身分證字號</span><span class="check-meta">預設</span></label>
+            <label class="check-row"><input type="checkbox" data-category="phone"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">電話</span><span class="check-meta">選用</span></label>
+            <label class="check-row"><input type="checkbox" data-category="address"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">地址</span><span class="check-meta">選用</span></label>
+            <label class="check-row"><input type="checkbox" data-category="dob"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">生日／出生日期</span><span class="check-meta">選用</span></label>
+          </div>
+          <div class="divider"></div>
+          <p class="settings-subtitle">遮蔽樣式</p>
+          <div class="style-grid" role="group" aria-label="遮蔽樣式">
+            <button class="style-button selected" type="button" data-style="solid" aria-pressed="true"><span class="style-swatch"></span>實色遮蔽</button>
+            <button class="style-button" type="button" data-style="mosaic" aria-pressed="false"><span class="style-swatch mosaic"></span>馬賽克</button>
+            <button class="style-button" type="button" data-style="blur" aria-pressed="false"><span class="style-swatch blur"></span>模糊</button>
+          </div>
+          <p class="hint">實色遮蔽最清楚；馬賽克與模糊效果請先放大檢查。</p>
+        </section>
+
+        <section class="card settings-card">
+          <div class="settings-heading"><span class="step">03</span><h2>遮蔽清單與下載</h2></div>
+          <p class="settings-subtitle">不會顯示辨識到的姓名或證號文字</p>
+          <div id="maskList" class="mask-list"><div class="empty-list">完成辨識後，遮蔽項目會列在這裡</div></div>
+          <label class="review-row"><input id="reviewCheck" type="checkbox" disabled><span>我已檢查預覽，並確認所有需要遮蔽的區域都已處理。</span></label>
+          <button id="downloadButton" class="btn btn-primary wide" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0 4.3-4.3M12 15l-4.3-4.3M5 18.5v1A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            下載遮蔽後圖片
+          </button>
+          <div class="side-actions">
+            <button id="clearMasksButton" class="btn btn-secondary" type="button" disabled>清除遮蔽框</button>
+            <button id="resetButton" class="btn btn-secondary" type="button" disabled>重新選圖</button>
+          </div>
+          <div class="notice">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 21 20H3l9-17Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9v4.5m0 3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>OCR 可能漏掉或誤判內容。請逐框檢查預覽；沒被自動找到的區域可用「手動補框」。</span>
+          </div>
+        </section>
+
+        <section class="privacy-card">
+          <div class="privacy-card-head">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 6v5.3c0 5.1-3.4 8.4-8 10.2-4.6-1.8-8-5.1-8-10.2V6l8-3.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            隱私設計
+          </div>
+          <p>圖片與辨識文字只在你的瀏覽器處理，不會上傳或保存到這個網站。</p>
+          <p class="small">首次辨識需從 CDN 載入 OCR 引擎及繁體中文模型；不會傳送你的圖片。</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <footer class="shell">隱私工具 v42.3 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
+
+  <script>
+    (() => {
+      const $ = (selector) => document.querySelector(selector);
+      const fileInput = $('#fileInput');
+      const imageWorkspace = $('#imageWorkspace');
+      const toolWorkspace = $('#toolWorkspace');
+      const excelFrame = $('#toolFrame');
+      const documentFrame = $('#documentToolFrame');
+      const importFileButton = $('#importFileButton');
+      const checkUpdateButton = $('#checkUpdateButton');
+      const tabButtons = [...document.querySelectorAll('[data-tab]')];
+      let activeTab = 'image';
+      let excelFrameLoaded = false;
+      let documentFrameLoaded = false;
+      let excelFrameLoading = false;
+      let documentFrameLoading = false;
+      let pendingExcelFile = null;
+      let pendingDocumentFile = null;
+      let requestedDocumentTab = 'word';
+      let recognizeBusy = false;
+      let recognizeRunId = 0;
+      const dropzone = $('#dropzone');
+      const viewer = $('#viewer');
+      const canvas = $('#imageCanvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: false });
+      const fileNameEl = $('#fileName');
+      const manualButton = $('#manualButton');
+      const undoButton = $('#undoButton');
+      const redoButton = $('#redoButton');
+      const downloadButton = $('#downloadButton');
+      const reviewCheck = $('#reviewCheck');
+      const maskList = $('#maskList');
+      const statusText = $('#statusText');
+      const statusDot = $('#statusDot');
+      const maskCount = $('#maskCount');
+      const progressWrap = $('#progressWrap');
+      const progressBar = $('#progressBar');
+      const progressCaption = $('#progressCaption');
+      const emptyHint = $('#emptyHint');
+      let image = null;
+      let activeUrl = null;
+      let originalName = 'image';
+      let ocrCandidates = [];
+      let manualMasks = [];
+      let maskUndoStack = [];
+      let maskRedoStack = [];
+      let masks = [];
+      let currentStyle = 'solid';
+      let idCounter = 0;
+      let ocrComplete = false;
+      let drawMode = false;
+      let draft = null;
+      let lastOcrError = false;
+
+      const categoryLabels = {
+        name: '姓名', id: '身分證字號', phone: '電話', address: '地址', dob: '生日／出生日期', manual: '手動遮蔽區'
+      };
+      const selectedCategories = () => new Set([...document.querySelectorAll('[data-category]:checked')].map(el => el.dataset.category));
+
+      function setStatus(text, tone = '') {
+        statusText.textContent = text;
+        statusDot.className = 'status-dot' + (tone ? ' ' + tone : '');
+      }
+
+      function markNeedsReview() {
+        reviewCheck.checked = false;
+        updateActionState();
+      }
+
+      function copyMaskState() {
+        return {
+          ocrCandidates: ocrCandidates.map(mask => ({ ...mask })),
+          manualMasks: manualMasks.map(mask => ({ ...mask }))
+        };
+      }
+
+      function updateHistoryButtons() {
+        undoButton.disabled = !image || maskUndoStack.length === 0;
+        redoButton.disabled = !image || maskRedoStack.length === 0;
+      }
+
+      function saveMaskHistory() {
+        maskUndoStack.push(copyMaskState());
+        if (maskUndoStack.length > 100) maskUndoStack.shift();
+        maskRedoStack = [];
+        updateHistoryButtons();
+      }
+
+      function applyMaskHistory(fromStack, toStack, status) {
+        if (!fromStack.length) return;
+        toStack.push(copyMaskState());
+        const previous = fromStack.pop();
+        ocrCandidates = previous.ocrCandidates;
+        manualMasks = previous.manualMasks;
+        rebuildMasks();
+        markNeedsReview();
+        updateHistoryButtons();
+        setStatus(status, 'ready');
+      }
+
+      function updateActionState() {
+        const canReview = Boolean(image && (ocrComplete || manualMasks.length > 0));
+        reviewCheck.disabled = !canReview;
+        downloadButton.disabled = !image || !reviewCheck.checked;
+        importFileButton.disabled = recognizeBusy;
+        manualButton.disabled = !image;
+        updateHistoryButtons();
+        $('#clearMasksButton').disabled = !image || masks.length === 0;
+        $('#resetButton').disabled = !image;
+      }
+
+      function updateCanvasSize() {
+        if (!image) return;
+        if(canvas.width!==image.naturalWidth)canvas.width=image.naturalWidth;
+        if(canvas.height!==image.naturalHeight)canvas.height=image.naturalHeight;
+        const maxPreviewHeight = Math.max(1,viewer.clientHeight-(drawMode?6:34));
+        const scale = Math.min((viewer.clientWidth - 24) / image.naturalWidth, maxPreviewHeight / image.naturalHeight);
+        canvas.style.width = Math.max(1, Math.round(image.naturalWidth * scale)) + 'px';
+        canvas.style.height = Math.max(1, Math.round(image.naturalHeight * scale)) + 'px';
+        renderPreview();
+      }
+
+      function applyMask(targetCtx, sourceImage, mask, style=currentStyle) {
+        const x = Math.max(0, Math.floor(mask.x));
+        const y = Math.max(0, Math.floor(mask.y));
+        const right = Math.min(sourceImage.naturalWidth || sourceImage.width, Math.ceil(mask.x + mask.w));
+        const bottom = Math.min(sourceImage.naturalHeight || sourceImage.height, Math.ceil(mask.y + mask.h));
+        const w = Math.max(1, right - x);
+        const h = Math.max(1, bottom - y);
+        if (style === 'solid') {
+          targetCtx.fillStyle = '#111b19';
+          targetCtx.fillRect(x, y, w, h);
+          return;
+        }
+        if (style === 'mosaic') {
+          const block = Math.max(5, Math.round(Math.min(w, h) / 9));
+          const sample = document.createElement('canvas');
+          sample.width = Math.max(1, Math.ceil(w / block));
+          sample.height = Math.max(1, Math.ceil(h / block));
+          const sampleCtx = sample.getContext('2d');
+          sampleCtx.imageSmoothingEnabled = true;
+          sampleCtx.drawImage(sourceImage, x, y, w, h, 0, 0, sample.width, sample.height);
+          targetCtx.save();
+          targetCtx.imageSmoothingEnabled = false;
+          targetCtx.drawImage(sample, 0, 0, sample.width, sample.height, x, y, w, h);
+          targetCtx.restore();
+          return;
+        }
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.rect(x, y, w, h);
+        targetCtx.clip();
+        targetCtx.filter = `blur(${Math.max(10, Math.min(34, Math.round(Math.min(w, h) * .26)))}px)`;
+        targetCtx.drawImage(sourceImage,0,0);
+        targetCtx.restore();
+      }
+
+      window.paintPrivacyMask=applyMask;
+      function renderPreview() {
+        if (!image) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0);
+        for (const mask of masks) {
+          applyMask(ctx, image, mask);
+          ctx.save();
+          ctx.strokeStyle = mask.source === 'manual' ? 'rgba(201,139,53,.92)' : 'rgba(31,151,128,.92)';
+          ctx.lineWidth = Math.max(2, Math.round(canvas.width / 900));
+          ctx.setLineDash([8, 5]);
+          ctx.strokeRect(mask.x, mask.y, mask.w, mask.h);
+          ctx.restore();
+        }
+        if (draft) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(8,127,114,.16)';
+          ctx.strokeStyle = '#087f72';
+          ctx.lineWidth = Math.max(2, Math.round(canvas.width / 900));
+          ctx.setLineDash([7, 5]);
+          ctx.fillRect(draft.x, draft.y, draft.w, draft.h);
+          ctx.strokeRect(draft.x, draft.y, draft.w, draft.h);
+          ctx.restore();
+        }
+      }
+
+      function renderExportCanvas() {
+        const out = document.createElement('canvas');
+        out.width = image.naturalWidth;
+        out.height = image.naturalHeight;
+        const outCtx = out.getContext('2d');
+        outCtx.drawImage(image, 0, 0);
+        for (const mask of masks) applyMask(outCtx, image, mask);
+        return out;
+      }
+
+      function kindLabel(kind) { return categoryLabels[kind] || '敏感資料'; }
+
+      function renderMaskList() {
+        maskList.replaceChildren();
+        if (!masks.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-list';
+          empty.textContent = ocrComplete ? '沒有自動找到遮蔽區；請檢查圖片或手動補框。' : '完成辨識後，遮蔽項目會列在這裡';
+          maskList.append(empty);
+        } else {
+          masks.forEach((mask, index) => {
+            const row = document.createElement('div');
+            row.className = 'mask-row' + (mask.source === 'manual' ? ' manual' : '');
+            const indicator = document.createElement('span');
+            indicator.className = 'mask-indicator';
+            const title = document.createElement('span');
+            title.className = 'mask-title';
+            const sameTypeIndex = masks.slice(0, index + 1).filter(item => item.kind === mask.kind).length;
+            title.textContent = `${kindLabel(mask.kind)} #${sameTypeIndex}`;
+            const detail = document.createElement('span');
+            detail.className = 'mask-detail';
+            detail.textContent = mask.source === 'manual' ? '手動' : '自動辨識';
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'remove-mask';
+            remove.setAttribute('aria-label', `${title.textContent} 移除遮蔽框`);
+            remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+            remove.addEventListener('click', () => {
+              saveMaskHistory();
+              if (mask.source === 'manual') manualMasks = manualMasks.filter(item => item.id !== mask.id);
+              else ocrCandidates = ocrCandidates.filter(item => item.id !== mask.id);
+              rebuildMasks();
+              markNeedsReview();
+            });
+            row.append(indicator, title, detail, remove);
+            maskList.append(row);
+          });
+        }
+        maskCount.textContent = `${masks.length} 個遮蔽區`;
+        $('#clearMasksButton').disabled = !image || masks.length === 0;
+      }
+
+      function rebuildMasks() {
+        const chosen = selectedCategories();
+        masks = [...ocrCandidates.filter(item => chosen.has(item.kind)), ...manualMasks];
+        renderMaskList();
+        renderPreview();
+        updateActionState();
+      }
+
+      function requestImport() {
+        $('#importHint').textContent = '匯入後自動判斷格式並切換功能';
+        fileInput.value = '';
+        fileInput.click();
+      }
+
+      function openToolTab(tab, file = null) {
+        const isExcel = tab === 'excel';
+        const target = isExcel ? 'excel.html' : 'document.html';
+        const frame = isExcel ? excelFrame : documentFrame;
+        const alreadyLoaded = isExcel ? excelFrameLoaded : documentFrameLoaded;
+        if (isExcel) {
+          if (file) pendingExcelFile = file;
+        } else {
+          requestedDocumentTab = tab;
+          if (file) pendingDocumentFile = file;
+        }
+        if (alreadyLoaded) {
+          if (!isExcel && frame.dataset.tab !== tab) {
+            frame.contentWindow.postMessage({ type: 'privacy-tab', tab }, location.origin);
+            frame.dataset.tab = tab;
+          }
+          if (file && isExcel) {
+            const childInput = frame.contentDocument && frame.contentDocument.querySelector('#file');
+            if (childInput) {
+              const transfer = new DataTransfer();
+              transfer.items.add(file);
+              childInput.files = transfer.files;
+              childInput.dispatchEvent(new Event('change', { bubbles: true }));
+              pendingExcelFile = null;
+            }
+          } else if (file) {
+            frame.contentWindow.postMessage({ type: 'privacy-file', file }, location.origin);
+            pendingDocumentFile = null;
+          }
+          return;
+        }
+        const loading = isExcel ? excelFrameLoading : documentFrameLoading;
+        if (loading) return;
+        if (isExcel) excelFrameLoading = true;
+        else documentFrameLoading = true;
+        const url = new URL(target, location.href);
+        url.searchParams.set('embed', '1');
+        url.searchParams.set('tab', tab);
+        frame.onload = () => {
+          if (isExcel) {
+            excelFrameLoaded = true;
+            excelFrameLoading = false;
+          } else {
+            documentFrameLoaded = true;
+            documentFrameLoading = false;
+          }
+          const loadedTab = isExcel ? 'excel' : requestedDocumentTab;
+          frame.dataset.tab = loadedTab;
+          try {
+            const childInput = frame.contentDocument && frame.contentDocument.querySelector('#file');
+            if (isExcel) {
+              const queuedFile = pendingExcelFile;
+              pendingExcelFile = null;
+              if (queuedFile && childInput) {
+                const transfer = new DataTransfer();
+                transfer.items.add(queuedFile);
+                childInput.files = transfer.files;
+                childInput.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+            } else {
+              if (loadedTab !== tab) frame.contentWindow.postMessage({ type: 'privacy-tab', tab: loadedTab }, location.origin);
+              const queuedFile = pendingDocumentFile;
+              pendingDocumentFile = null;
+              if (queuedFile) frame.contentWindow.postMessage({ type: 'privacy-file', file: queuedFile }, location.origin);
+              else if (childInput) childInput.accept = loadedTab === 'word' ? '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' : '.pdf,application/pdf';
+            }
+          } catch (error) {
+            statusText.textContent = '無法開啟此功能頁籤，請重新匯入檔案。';
+          }
+        };
+        frame.src = url.href;
+      }
+
+      function setActiveTab(tab, file = null) {
+        activeTab = tab;
+        document.body.dataset.mode = tab;
+        toolWorkspace.dataset.mode = tab;
+        tabButtons.forEach(button => {
+          const selected = button.dataset.tab === tab;
+          button.classList.toggle('active', selected);
+          button.setAttribute('aria-selected', String(selected));
+          button.tabIndex = selected ? 0 : -1;
+        });
+        toolWorkspace.setAttribute('aria-labelledby', 'tab-' + tab);
+        $('#videoWorkspace').hidden = tab !== 'video';
+        if(tab==='video'){
+          imageWorkspace.style.display='none';toolWorkspace.style.display='none';
+          if(file) window.VideoPrivacy.open(file); else window.VideoPrivacy.fit();
+          return;
+        }
+        if (tab === 'image') {
+          toolWorkspace.style.display = 'none';
+          imageWorkspace.style.display = '';
+          if (file) {
+            resetImage();
+            fileNameEl.textContent = file.name;
+            loadImage(file);
+          }
+          return;
+        }
+
+        imageWorkspace.style.display = 'none';
+        toolWorkspace.style.display = 'block';
+        excelFrame.style.display = tab === 'excel' ? 'block' : 'none';
+        documentFrame.style.display = tab === 'excel' ? 'none' : 'block';
+        openToolTab(tab, file);
+      }
+
+      function routeImportedFile(file) {
+        if (!file) return;
+        const name = String(file.name || '').toLowerCase();
+        const ext = name.includes('.') ? name.split('.').pop() : '';
+        if(file.type.startsWith('video/') || ['mp4','m4v','mov','mkv','webm'].includes(ext)){setActiveTab('video',file);return;}
+        if (file.type.startsWith('image/') || ['png','jpg','jpeg','webp','bmp','gif','tif','tiff'].includes(ext)) {
+          setActiveTab('image', file);
+          return;
+        }
+        if (['xlsx','xls','xlsm','xlsb','ods','csv'].includes(ext)) {
+          setActiveTab('excel', file);
+          return;
+        }
+        if (ext === 'docx' || /wordprocessingml/i.test(file.type)) {
+          setActiveTab('word', file);
+          return;
+        }
+        if (ext === 'pdf' || file.type === 'application/pdf') {
+          setActiveTab('pdf', file);
+          return;
+        }
+        $('#importHint').textContent = '目前支援圖片、影片、Excel、DOCX 與 PDF';
+      }
+
+      function loadImage(file) {
+        if (!file || (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name || ''))) {
+          setStatus('請選擇 PNG、JPG 或 WEBP 圖片');
+          return;
+        }
+        if (file.size > 30 * 1024 * 1024) {
+          setStatus('圖片超過 30 MB，請先縮小圖片再匯入');
+          return;
+        }
+        if (activeUrl) URL.revokeObjectURL(activeUrl);
+        activeUrl = URL.createObjectURL(file);
+        originalName = file.name || 'image';
+        fileNameEl.textContent = originalName;
+        image = new Image();
+        image.onload = () => {
+          dropzone.style.display = 'none';
+          viewer.classList.add('active');
+          emptyHint.classList.remove('show');
+          canvas.classList.toggle('draw-mode', drawMode);
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          ocrCandidates = [];
+          manualMasks = [];
+          maskUndoStack = [];
+          maskRedoStack = [];
+          masks = [];
+          ocrComplete = false;
+          lastOcrError = false;
+          draft = null;
+          recognizeBusy = false;
+          progressWrap.classList.remove('show');
+          renderMaskList();
+          updateCanvasSize();
+          setStatus(`${image.naturalWidth.toLocaleString()} × ${image.naturalHeight.toLocaleString()} 像素，已自動啟動辨識`, 'working');
+          markNeedsReview();
+          window.setTimeout(() => { if (image && image.complete && !ocrComplete) recognizeImage(); }, 80);
+        };
+        image.onerror = () => setStatus('圖片載入失敗，請換一張圖片再試');
+        image.src = activeUrl;
+        updateActionState();
+      }
+
+      async function recognizeImage() {
+        if (!image || recognizeBusy) return;
+        const runId = ++recognizeRunId;
+        if (!window.Tesseract || typeof Tesseract.createWorker !== 'function') {
+          setStatus('OCR 引擎載入失敗，請重新整理頁面後再試');
+          return;
+        }
+        recognizeBusy = true;
+        updateActionState();
+        manualButton.disabled = true;
+        setStatus('正在準備本機 OCR…', 'working');
+        progressWrap.classList.add('show');
+        progressBar.style.width = '2%';
+        progressCaption.textContent = '正在載入繁體中文與英文辨識模型…';
+        try {
+          const worker = await PrivacyOCR.worker(message => {
+              if (runId !== recognizeRunId) return;
+              if (message.status) progressCaption.textContent = message.status === 'recognizing text' ? '正在辨識圖片文字…' : '正在載入 OCR 引擎…';
+              if (typeof message.progress === 'number') progressBar.style.width = `${Math.max(2, Math.round(message.progress * 100))}%`;
+          });
+          try {
+            const result = await PrivacyOCR.scan(image,worker);
+            if(runId !== recognizeRunId)return;
+            ocrCandidates=result.privacyBoxes.map(box=>({...box,id:++idCounter}));
+            rebuildMasks();
+            ocrComplete = true;
+            lastOcrError = false;
+            progressBar.style.width = '100%';
+            progressCaption.textContent = `辨識完成 · 共找到 ${masks.length} 個待檢查遮蔽區`;
+            setStatus(masks.length ? '辨識完成，請檢查每個遮蔽框' : '辨識完成，未找到候選區；請檢查並視需要手動補框', masks.length ? 'ready' : '');
+          } finally {
+            await worker.terminate();
+          }
+        } catch (error) {
+          if (runId !== recognizeRunId) return;
+          lastOcrError = true;
+          console.error('Local OCR failed', error);
+          progressCaption.textContent = '辨識失敗。你仍可手動框選敏感區域。';
+          setStatus('OCR 載入或辨識失敗；可重新匯入後重試，或手動補框');
+        } finally {
+          if (runId === recognizeRunId) {
+            recognizeBusy = false;
+            ocrComplete = ocrComplete || manualMasks.length > 0;
+            manualButton.disabled = !image;
+            updateActionState();
+            renderMaskList();
+          }
+        }
+      }
+
+      function enterManualMode() {
+        if (!image) return;
+        drawMode = !drawMode;
+        document.body.classList.toggle('focus-edit',drawMode);
+        canvas.closest('.stage-card').classList.toggle('focused',drawMode);
+        requestAnimationFrame(updateCanvasSize);
+        manualButton.classList.toggle('btn-primary', drawMode);
+        manualButton.classList.toggle('btn-secondary', !drawMode);
+        manualButton.textContent = drawMode ? '完成手動補框' : '手動補框';
+        canvas.classList.toggle('draw-mode', drawMode);
+        setStatus(drawMode ? '在圖片上按住拖曳，框住需要遮蔽的區域' : '手動補框模式已結束', drawMode ? 'ready' : '');
+        if (!drawMode && manualMasks.length) {
+          ocrComplete = true;
+          markNeedsReview();
+        }
+      }
+
+      function pointerPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
+          y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height))
+        };
+      }
+
+      function handlePointerDown(event) {
+        if (!drawMode || !image) return;
+        event.preventDefault();
+        const point = pointerPoint(event);
+        draft = { x: point.x, y: point.y, w: 0, h: 0, startX: point.x, startY: point.y };
+        canvas.setPointerCapture(event.pointerId);
+      }
+
+      function handlePointerMove(event) {
+        if (!draft || !drawMode) return;
+        const point = pointerPoint(event);
+        draft.x = Math.min(draft.startX, point.x);
+        draft.y = Math.min(draft.startY, point.y);
+        draft.w = Math.abs(point.x - draft.startX);
+        draft.h = Math.abs(point.y - draft.startY);
+        renderPreview();
+      }
+
+      function handlePointerUp() {
+        if (!draft || !drawMode) return;
+        if (draft.w > 8 && draft.h > 8) {
+          saveMaskHistory();
+          manualMasks.push({ id: ++idCounter, kind: 'manual', source: 'manual', x: draft.x, y: draft.y, w: draft.w, h: draft.h });
+          rebuildMasks();
+          markNeedsReview();
+          setStatus('已新增手動遮蔽區，請檢查預覽', 'ready');
+        }
+        draft = null;
+        renderPreview();
+      }
+
+      function downloadImage() {
+        if (!image || !reviewCheck.checked) return;
+        const out = renderExportCanvas();
+        out.toBlob(blob => {
+          if (!blob) { setStatus('圖片匯出失敗，請再試一次'); return; }
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          const base = originalName.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70) || 'image';
+          anchor.href = url;
+          anchor.download = `${base}-privacy.png`;
+          document.body.append(anchor);
+          anchor.click();
+          anchor.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          setStatus('已下載 PNG 遮蔽圖片', 'ready');
+        }, 'image/png');
+      }
+
+      function resetImage() {
+        if (activeUrl) URL.revokeObjectURL(activeUrl);
+        activeUrl = null;
+        recognizeRunId++;
+        recognizeBusy = false;
+        image = null;
+        fileInput.value = '';
+        fileNameEl.textContent = '尚未選擇圖片';
+        viewer.classList.remove('active');
+        dropzone.style.display = 'grid';
+        canvas.width = canvas.height = 0;
+        ocrCandidates = [];
+        manualMasks = [];
+        maskUndoStack = [];
+        maskRedoStack = [];
+        masks = [];
+        ocrComplete = false;
+        drawMode = false;
+        canvas.closest('.stage-card').classList.remove('focused');document.body.classList.remove('focus-edit');
+        draft = null;
+        manualButton.textContent = '手動補框';
+        manualButton.classList.remove('btn-primary');
+        manualButton.classList.add('btn-secondary');
+        progressWrap.classList.remove('show');
+        progressBar.style.width = '0%';
+        renderMaskList();
+        reviewCheck.checked = false;
+        setStatus('請匯入圖片或文件開始');
+        updateActionState();
+      }
+
+      checkUpdateButton.addEventListener('click', async () => {
+        checkUpdateButton.disabled = true;
+        checkUpdateButton.textContent = '檢查中…';
+        let updateStarted = false;
+        try {
+          const checkResponse = await fetch('/__privacy_tool_update/check', { cache: 'no-store' });
+          const info = await checkResponse.json();
+          if (!checkResponse.ok || !info.ok) throw new Error(info.message || '版本查詢失敗');
+          if (!info.available) {
+            alert(info.message || ('目前版本 ' + info.current + ' 已是最新版本。'));
+            return;
+          }
+          const releaseLabel = info.release_name ? '（' + info.release_name + '）' : '';
+          const confirmed = confirm(
+            '發現隱私工具 ' + info.latest + releaseLabel + '。\n\n' +
+            '更新檔：' + info.asset_name + '\n\n' +
+            '更新會重新啟動工具。請先下載目前處理完成的檔案；尚未下載的內容在重新啟動後不會保留。\n\n現在下載並更新嗎？'
+          );
+          if (!confirmed) return;
+          checkUpdateButton.textContent = '正在更新…';
+          const installResponse = await fetch('/__privacy_tool_update/install', {
+            method: 'POST',
+            cache: 'no-store'
+          });
+          const result = await installResponse.json();
+          if (!installResponse.ok || !result.ok) throw new Error(result.message || '更新安裝失敗');
+          updateStarted = true;
+          checkUpdateButton.textContent = '更新完成';
+          alert(result.message + '\n工具即將重新啟動。');
+          setTimeout(() => location.reload(), 3000);
+        } catch (error) {
+          alert('檢查或安裝更新失敗：' + (error.message || error));
+        } finally {
+          if (!updateStarted) {
+            checkUpdateButton.disabled = false;
+            checkUpdateButton.textContent = '檢查更新';
+          }
+        }
+      });
+
+      window.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
+      window.addEventListener('drop',e=>{if(!e.dataTransfer?.files.length || dropzone.contains(e.target))return;e.preventDefault();if(!document.body.classList.contains('focus-edit'))routeImportedFile(e.dataTransfer.files[0]);});
+      importFileButton.addEventListener('click', requestImport);
+      tabButtons.forEach(button => button.addEventListener('click', () => setActiveTab(button.dataset.tab)));
+      dropzone.addEventListener('click', requestImport);
+      dropzone.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); requestImport(); } });
+      fileInput.addEventListener('change', event => routeImportedFile(event.target.files && event.target.files[0]));
+      ['dragenter', 'dragover'].forEach(type => dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.add('dragover'); }));
+      ['dragleave', 'drop'].forEach(type => dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.remove('dragover'); }));
+      dropzone.addEventListener('drop', event => routeImportedFile(event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0]));
+      manualButton.addEventListener('click', enterManualMode);
+      undoButton.addEventListener('click', () => applyMaskHistory(maskUndoStack, maskRedoStack, '已復原上一個遮蔽動作'));
+      redoButton.addEventListener('click', () => applyMaskHistory(maskRedoStack, maskUndoStack, '已重做下一個遮蔽動作'));
+      downloadButton.addEventListener('click', downloadImage);
+      $('#resetButton').addEventListener('click', resetImage);
+      $('#clearMasksButton').addEventListener('click', () => {
+        if (masks.length) saveMaskHistory();
+        ocrCandidates = [];
+        manualMasks = [];
+        rebuildMasks();
+        markNeedsReview();
+        setStatus('已清除遮蔽框；請重新匯入圖片自動辨識，或手動補框');
+      });
+      reviewCheck.addEventListener('change', updateActionState);
+      document.querySelectorAll('[data-category]').forEach(input => input.addEventListener('change', () => {
+        rebuildMasks();
+        markNeedsReview();
+        if (ocrComplete) setStatus('遮蔽欄位已更新，請再次檢查預覽', 'ready');
+      }));
+      document.querySelectorAll('[data-style]').forEach(button => button.addEventListener('click', () => {
+        currentStyle = button.dataset.style;
+        document.querySelectorAll('[data-style]').forEach(item => {
+          const selected = item === button;
+          item.classList.toggle('selected', selected);
+          item.setAttribute('aria-pressed', String(selected));
+        });
+        renderPreview();
+        markNeedsReview();
+      }));
+      canvas.addEventListener('pointerdown', handlePointerDown);
+      canvas.addEventListener('pointermove', handlePointerMove);
+      canvas.addEventListener('pointerup', handlePointerUp);
+      canvas.addEventListener('pointercancel',()=>{draft=null;renderPreview();});
+      new ResizeObserver(updateCanvasSize).observe(viewer);
+      window.addEventListener('keydown', event => {
+        if(activeTab!=='image')return;
+        const editingText = event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]');
+        if (event.key === 'Escape' && drawMode) enterManualMode();
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !editingText) {
+          event.preventDefault();
+          if (event.shiftKey) applyMaskHistory(maskRedoStack, maskUndoStack, '已重做下一個遮蔽動作');
+          else applyMaskHistory(maskUndoStack, maskRedoStack, '已復原上一個遮蔽動作');
+        }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y' && !editingText) {
+          event.preventDefault();
+          applyMaskHistory(maskRedoStack, maskUndoStack, '已重做下一個遮蔽動作');
+        }
+      });
+
+      renderMaskList();
+      updateActionState();
+    })();
+  </script>
+<script src="video.js"></script>
+</body>
+</html>
