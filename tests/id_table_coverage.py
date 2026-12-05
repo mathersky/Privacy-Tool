@@ -97,7 +97,9 @@ def run(args, directory, url):
             path = directory / f'{gap}-{selected}.png'
             original, glyphs, cell = draw_grid(path, selected=selected, gap=gap)
             page.goto(url + '/index.html')
-            page.locator('[data-category="name"]').uncheck()
+            # Isolate ID masking from the independently selected birthday and phone categories.
+            for kind in ('name', 'dob', 'phone', 'address'):
+                page.locator(f'[data-category="{kind}"]').uncheck()
             page.evaluate(MOCK_MISSED_CELL, cell)
             page.locator('#fileInput').set_input_files(path)
             page.wait_for_function("!document.querySelector('#reviewCheck').disabled", timeout=120_000)
