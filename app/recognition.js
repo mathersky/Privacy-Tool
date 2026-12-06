@@ -89,6 +89,17 @@ function ruledPage(canvas) {
   return {column,cleaned,ruled};
 }
 
+function validTaiwanId(value) {
+  const normalized = String(value || '').toUpperCase();
+  if (!/^[A-Z][1289]\d{8}$/.test(normalized)) return false;
+  const codes = { A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17, I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23, Q: 24, R: 25, S: 26, T: 27, U: 28, V: 29, W: 32, X: 30, Y: 31, Z: 33 };
+  const code = codes[normalized[0]];
+  const weights = [8, 7, 6, 5, 4, 3, 2, 1];
+  let sum = Math.floor(code / 10) + (code % 10) * 9;
+  for (let index = 0; index < weights.length; index++) sum += Number(normalized[index + 1]) * weights[index];
+  return (sum + Number(normalized[9])) % 10 === 0;
+}
+
 function detect(lines,scale,width,height,grid, identity = {}){
 const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCounter=0;
   const taiwanIdLabel = /(?:國民)?身[分份][證証](?:統一編號|字號|號碼?|編號)?|統一編號|\b(?:NATIONAL\s+ID(?:\s*(?:NUMBER|NO\.?))?|ID\s*(?:NUMBER|NO\.?))\b/i;
@@ -339,17 +350,6 @@ const image={naturalWidth:width,naturalHeight:height};let ocrCandidates=[],idCou
       if(phoneGeometryPlausible(info,start,end) && !found.some(x=>x.start===start && x.end>=end))found.push({start,end});
     }
     return found;
-  }
-
-  function validTaiwanId(value) {
-    const normalized = String(value || '').toUpperCase();
-    if (!/^[A-Z][1289]\d{8}$/.test(normalized)) return false;
-    const codes = { A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17, I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23, Q: 24, R: 25, S: 26, T: 27, U: 28, V: 29, W: 32, X: 30, Y: 31, Z: 33 };
-    const code = codes[normalized[0]];
-    const weights = [8, 7, 6, 5, 4, 3, 2, 1];
-    let sum = Math.floor(code / 10) + (code % 10) * 9;
-    for (let index = 0; index < weights.length; index++) sum += Number(normalized[index + 1]) * weights[index];
-    return (sum + Number(normalized[9])) % 10 === 0;
   }
 
   function scanTaiwanIds(infos, scale) {
@@ -1259,5 +1259,5 @@ function worker(logger=()=>{}) {
   const local=name=>new URL('vendor/'+name,location.href).href;
   return Tesseract.createWorker(['chi_tra','eng'],1,{workerPath:local('worker.min.js'),corePath:local('tesseract-core-lstm.wasm.js'),langPath:local(''),workerBlobURL:false,logger});
 }
-window.PrivacyOCR={scan,worker,detect,ruledPage,mergeBoxes};
+window.PrivacyOCR={scan,worker,detect,ruledPage,mergeBoxes,validTaiwanId};
 })();

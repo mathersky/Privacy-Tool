@@ -16,6 +16,7 @@
   };
   const center = a => (a.y0 + a.y1) / 2;
   const height = a => a.y1 - a.y0;
+  const isFooter = row => /^(?:共[計]?\d+|合計|小計|總計|備註|第\d+頁|PAGE\d)/u.test(row.text);
   function bounds(items) {
     if (!items.length) return null;
     return {x0:Math.min(...items.map(a=>a.x0)), x1:Math.max(...items.map(a=>a.x1)),
@@ -204,7 +205,7 @@
             x1:i<cuts.length?cuts[i]:Math.min(W,l.x1+spacing*.92)}))};
           continue;
         }
-        if(table && (labels.length || row.cy-table.prev.cy>Math.max(nh,table.prev.h)*5.3))table=null;
+        if(table && (labels.length || isFooter(row) || row.cy-table.prev.cy>Math.max(nh,table.prev.h)*5.3))table=null;
         if(table){
           const prev=table.prev,next=rows[ri+1];
           const y0=Math.max((prev.cy+row.cy)/2,row.cy-nh*.97);
@@ -240,5 +241,254 @@
     }
     return boxes;
   }
-  globalThis.PrivacyPhotoFields={propose};
+  const localFields = new Set([...fields, 'id']);
+  const dateDigit = { O:'0', Q:'0', I:'1', L:'1', '|':'1' };
+  const numberDigit = { ...dateDigit, S:'5', B:'8', Z:'2' };
+  const correctDigits = (text, map) => text.replace(/[OQIL|SBZ]/g, letter => map[letter] ?? letter);
+
+  function validCellText(kind, value) {
+    const text = value.normalize('NFKC').toUpperCase().replace(/\s/gu, '');
+    if (kind === 'name') {
+      return /^\p{L}[\p{L}\p{M}·•‧・･.'’\-]*\p{L}$/u.test(text);
+    }
+    if (kind === 'id') {
+      return globalThis.PrivacyOCR.validTaiwanId(text[0] + correctDigits(text.slice(1), numberDigit));
+    }
+    if (kind === 'dob') {
+      const digits = correctDigits(text, dateDigit);
+      const date = /^(?:民國)?(\d{2,4})[-./年](\d{1,2})[-./月](\d{1,2})日?$/u.exec(digits)
+        || /^(?:民國)?(\d{2,4})(\d{2})(\d{2})$/u.exec(digits);
+      if (!date) return false;
+      if (Number(date[1]) === 0 || (digits.startsWith('民國') && date[1].length === 4)) return false;
+      const year = Number(date[1]) + (date[1].length <= 3 ? 1911 : 0);
+      const month = Number(date[2]), day = Number(date[3]);
+      return year >= 1900 && year <= 2100 && month >= 1 && month <= 12 &&
+        day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+    }
+    const [base, extension, ...rest] = text.split(/(?:分機|EXT\.?|#|X)[:：.]?/u);
+    if (rest.length || (extension !== undefined && !/^\d{1,6}$/.test(correctDigits(extension, numberDigit)))) return false;
+    const digits = correctDigits(base, numberDigit).replace(/[()\-.]/g, '').replace(/^\+?886/, '0');
+    return /^(?:09\d{8}|0800\d{6}|0[2-8]\d{7,8})$/.test(digits);
+  }
+
+  function cropSource(image, box, maxEdge, scale = 1, border = 0) {
+    const width = box.x1 - box.x0, height = box.y1 - box.y0;
+    scale = Math.min(scale, (maxEdge - 2 * border) / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w + 2 * border;
+    canvas.height = h + 2 * border;
+    const ctx = canvas.getContext('2d', {willReadFrequently: !border});
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, box.x0, box.y0, width, height, border, border, w, h);
+    return {canvas, sx: width / w, sy: height / h,
+      offsetX: box.x0 - border * width / w, offsetY: box.y0 - border * height / h};
+  }
+
+  function cropBounds(image, x0, x1, y0, y1) {
+    return {x0: Math.max(0, Math.ceil(x0)), x1: Math.min(image.naturalWidth, Math.floor(x1)),
+      y0: Math.max(0, Math.ceil(y0)), y1: Math.min(image.naturalHeight, Math.floor(y1))};
+  }
+
+  // Locate ruled borders or gutters that remain empty across several records.
+  function tableCuts(image, header, rows, h) {
+    const area = cropBounds(image, 0, image.naturalWidth, header.y1 + h * .12, rows.at(-1).cy + h * .8);
+    if (height(area) < h) return null;
+    const {canvas, sx} = cropSource(image, area, 1500);
+    const w = canvas.width, hh = canvas.height, ink = makeInk(w, hh, canvas);
+    canvas.width = canvas.height = 1;
+    const counts = new Uint32Array(w);
+    for (let y = 0; y < hh; y++) {
+      for (let x = 0; x < w; x++) counts[x] += ink[y * w + x];
+    }
+    function border(lo, hi, edge) {
+      lo = Math.max(0, Math.ceil(lo / sx));
+      hi = Math.min(w - 1, Math.floor(hi / sx));
+      let best = null, start = -1;
+      const middle = (lo + hi) / 2;
+      for (let x = lo; x <= hi; x++) {
+        if (counts[x] > hh * .76 && (best === null || Math.abs(x - middle) < Math.abs(best - middle))) best = x;
+      }
+      if (best !== null) return best * sx;
+      if (edge) return edge === 'left' ? 0 : image.naturalWidth;
+      let longest = 0;
+      for (let x = lo; x <= hi + 1; x++) {
+        if (x <= hi && counts[x] <= hh * .032) {
+          if (start < 0) start = x;
+        } else if (start >= 0) {
+          if (x - start > longest) {
+            best = (x + start) / 2;
+            longest = x - start;
+          }
+          start = -1;
+        }
+      }
+      return longest * sx >= h * .30 ? best * sx : null;
+    }
+    const labels = header.labels;
+    const cuts = [border(labels[0].x0 - h * 3, labels[0].x0 - h * .12, 'left')];
+    for (let i = 1; i < labels.length; i++) cuts.push(border(labels[i-1].x1, labels[i].x0));
+    const last = labels.at(-1);
+    cuts.push(border(last.x1 + h * .12, last.x1 + h * 25, 'right'));
+    return cuts;
+  }
+
+  function tableCells(image, header, rows, start, h) {
+    const data = [];
+    let previous = header;
+    for (let i = start; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.cy - previous.cy > h * 4.4 || row.labels.length || isFooter(row)) break;
+      data.push(row);
+      previous = row;
+    }
+    if (!data.length) return [];
+    const cuts = tableCuts(image, header, data.slice(0, 10), h);
+    if (!cuts) return [];
+    const cells = [];
+    const pitch = median(data.slice(1).map((row,i) => row.cy - data[i].cy)) || data[0].cy - header.cy;
+    for (let i = 0; i < data.length; i++) {
+      const row = data[i], before = data[i-1] || header, after = data[i+1];
+      if (row.cy - before.cy > Math.max(1.65 * pitch, h * 3)) break;
+      const occupied = cuts.slice(1).filter((right, j) => right != null && cuts[j] != null &&
+        row.atoms.some(atom => atom.x0 >= cuts[j] && atom.x1 <= right)).length;
+      if (occupied < 2) break;
+      const half = Math.max(row.h, h) * .87;
+      const top = Math.max((before.cy + row.cy)/2, row.cy - half);
+      const bottom = Math.min(after ? (row.cy + after.cy)/2 : Infinity, row.cy + half);
+      header.labels.forEach((label,j) => {
+        const left = cuts[j], right = cuts[j+1];
+        if (!localFields.has(label.kind) || left == null || right == null) return;
+        // An unruled right edge has no fixed neighboring heading. Require this
+        // row to start the value near the heading and use only its first run.
+        cells.push({kind:label.kind, box:cropBounds(image, left + 1, right - 1, top, bottom),
+          h:row.h, firstRun:right === image.naturalWidth, anchor:label.x0});
+      });
+    }
+    return cells;
+  }
+
+  function findCells(image, passes) {
+    const cells = [];
+    for (const pass of passes) {
+      const rows = getRows(pass);
+      rows.forEach((row, ri) => {
+        const {labels} = row;
+        if (!labels.some(label => localFields.has(label.kind))) return;
+        const onlyHeadings = labels.length >= 2 && labels.every((label, i) =>
+          !row.text.slice(label.b, labels[i+1]?.a ?? row.text.length).replace(/[|丨()]/gu, ''));
+        if (onlyHeadings) {
+          cells.push(...tableCells(image, row, rows, ri + 1, Math.max(5, row.h)));
+          return;
+        }
+        labels.forEach((label, i) => {
+          if (!localFields.has(label.kind)) return;
+          const next = labels[i+1];
+          const h = Math.max(5, height(label));
+          const delimiter = row.text.slice(label.b, next?.a).match(/^[：:=]/u);
+          if (!delimiter && (label.kind === 'id' || !readValue(row, label, next?.a ?? row.text.length))) return;
+          const x = delimiter ? row.map[label.b].x1 : label.x1;
+          const left = x + h * .12;
+          const right = Math.min(next ? next.x0 - h * .12 : Infinity, x + h * (label.kind === 'phone' ? 18 : 13));
+          const cy = center(label);
+          cells.push({kind:label.kind, box:cropBounds(image, left, right, cy - h * .87, cy + h * .87),
+            h, firstRun:true, anchor:left});
+        });
+      });
+    }
+    return cells;
+  }
+
+  function readInk(image, cell) {
+    const {box, h, firstRun, anchor} = cell;
+    if (box.x1 - box.x0 < h * .5 || height(box) < h * .55) return null;
+    const crop = cropSource(image, box, 960);
+    const {canvas, sx, sy} = crop, w = canvas.width, hh = canvas.height;
+    const ink = makeInk(w, hh, canvas);
+    canvas.width = canvas.height = 1;
+    const runs = inkGroups(ink,w,hh,0,w,0,hh,h/sy).filter(run =>
+      height(run) >= h / sy * .38 && run.x1 - run.x0 >= h / sx * .28);
+    const run = firstRun ? runs[0] : bounds(runs);
+    if (!run || (firstRun && box.x0 + run.x0 * sx > anchor + h * 5) ||
+        run.x0 <= 0 || run.x1 >= w || run.y0 <= 0 || run.y1 >= hh) return null;
+    return {x0:box.x0 + run.x0 * sx, x1:box.x0 + run.x1 * sx,
+      y0:box.y0 + run.y0 * sy, y1:box.y0 + run.y1 * sy};
+  }
+
+  function overlapsField(a, b) {
+    const intersection = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) *
+      Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+    return intersection >= .65 * Math.min((a.x1 - a.x0) * height(a), (b.x1 - b.x0) * height(b));
+  }
+
+  function contains(box, ink) {
+    return box.x <= ink.x0 && box.y <= ink.y0 && box.x + box.w >= ink.x1 && box.y + box.h >= ink.y1;
+  }
+
+  function coveredByMasks(ink, boxes, kind) {
+    const nearby = boxes.filter(box => box.kind === kind && box.x < ink.x1 &&
+      box.x + box.w > ink.x0 && box.y < ink.y1 && box.y + box.h > ink.y0);
+    if (nearby.some(box => contains(box, ink))) return true;
+    if (nearby.length < 2) return false;
+    const levels = [...new Set([ink.y0, ink.y1, ...nearby.flatMap(box =>
+      [Math.max(ink.y0, box.y), Math.min(ink.y1, box.y + box.h)])])].sort((a,b) => a - b);
+    nearby.sort((a,b) => a.x - b.x);
+    return levels.slice(1).every((bottom, i) => {
+      let right = ink.x0;
+      for (const box of nearby) {
+        if (box.x > right) break;
+        if (box.y <= levels[i] && box.y + box.h >= bottom) right = Math.max(right, box.x + box.w);
+      }
+      return right >= ink.x1;
+    });
+  }
+
+  async function recover(image, passes, worker, {selected, existing, attempted, signal, progress}) {
+    const chosen = selected();
+    if (!chosen.size) return {boxes:[], attempts:[], limited:false};
+    const pending = [];
+    for (const cell of findCells(image, passes)) {
+      if (!chosen.has(cell.kind)) continue;
+      const ink = readInk(image, cell);
+      if (!ink || coveredByMasks(ink, existing(), cell.kind)) continue;
+      if (attempted.concat(pending).some(other => other.kind === cell.kind && overlapsField(other.ink, ink))) continue;
+      pending.push({...cell, ink});
+    }
+    const scans = pending.slice(0, Math.max(0, 48 - attempted.length));
+    const boxes = [], attempts = [];
+    let done = 0;
+    for (const cell of scans) {
+      signal.throwIfAborted();
+      if (!selected().has(cell.kind)) continue;
+      const {ink, box, h} = cell;
+      const pad = Math.max(2, h * .14);
+      const limit = cropBounds(image, Math.max(box.x0, ink.x0 - pad), Math.min(box.x1, ink.x1 + pad),
+        Math.max(box.y0, ink.y0 - pad), Math.min(box.y1, ink.y1 + pad));
+      const crop = cropSource(image, limit, 1100, Math.min(3, 55 / h), 12);
+      try {
+        progress(done, scans.length);
+        await worker.setParameters({preserve_interword_spaces:'1', tessedit_pageseg_mode:'7',
+          tessedit_char_whitelist:'', user_defined_dpi:'300'});
+        const {data} = await worker.recognize(crop.canvas, {}, {blocks:true});
+        signal.throwIfAborted();
+        const lines = data?.lines?.length ? data.lines :
+          (data?.blocks || []).flatMap(block => (block.paragraphs || []).flatMap(paragraph => paragraph.lines || []));
+        const reread = bounds(lines.flatMap(line => fromToken(line, crop)));
+        const reliable = Boolean(reread && contains({x:reread.x0-pad, y:reread.y0-pad,
+          w:reread.x1-reread.x0+2*pad, h:height(reread)+2*pad}, ink) &&
+          (data.confidence ?? 0) >= 55 && validCellText(cell.kind, data.text || lines.map(line=>line.text).join('')));
+        boxes.push({kind:cell.kind, x:limit.x0, y:limit.y0, w:limit.x1 - limit.x0, h:height(limit),
+          needsReview: !reliable});
+        attempts.push({kind:cell.kind, ink});
+        progress(++done, scans.length);
+      } finally {
+        crop.canvas.width = crop.canvas.height = 1;
+      }
+    }
+    return {boxes, attempts, limited: pending.length > scans.length};
+  }
+
+  globalThis.PrivacyPhotoFields={propose, recover};
 })();
