@@ -345,7 +345,7 @@
       </aside>
     </div>
   </main>
-  <footer class="shell">隱私工具 v42.5 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
+  <footer class="shell">隱私工具 v42.6 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
 
   <script>
     (() => {
@@ -400,6 +400,10 @@
       let idCounter = 0;
       let ocrComplete = false;
       let imagePasses = [];
+      let fieldAttempts = [];
+      let fieldCategoriesDone = new Set();
+      let fieldLimitReached = false;
+      let categoryRevision = 0;
       let tilesDone = false;
       let enhancedDone = false;
       let drawMode = false;
@@ -411,6 +415,9 @@
       const categoryInputs = [...document.querySelectorAll('#categoryChecks [data-category]')];
       const categoryPreferenceKey = 'privacyTool.image.categories';
       const selectedCategories = () => new Set(categoryInputs.filter(input => input.checked).map(input => input.dataset.category));
+      function pendingFieldCategories() {
+        return [...selectedCategories()].filter(kind => kind !== 'address' && !fieldCategoriesDone.has(kind));
+      }
 
       function restoreCategoryPreferences() {
         try {
@@ -590,7 +597,8 @@
             title.textContent = `${kindLabel(mask.kind)} #${sameTypeIndex}`;
             const detail = document.createElement('span');
             detail.className = 'mask-detail';
-            detail.textContent = {manual:'手動', rescan:'分段重讀補框', enhanced:'加強辨識補框'}[mask.source] || '自動辨識';
+            detail.textContent = mask.needsReview ? '欄位待確認' :
+              {manual:'手動', rescan:'分段重讀補框', enhanced:'加強辨識補框', field:'欄位重讀補框'}[mask.source] || '自動辨識';
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'remove-mask';
@@ -800,6 +808,10 @@
           const right = box.x + box.w, bottom = box.y + box.h;
           const index = next.findIndex(other => {
             if (other.kind !== box.kind) return false;
+            if (source === 'field') {
+              return box.x <= other.x && box.y <= other.y && right >= other.x + other.w && bottom >= other.y + other.h;
+            }
+            if (other.source === 'field') return false;
             const w = Math.min(right, other.x + other.w) - Math.max(box.x, other.x);
             const h = Math.min(bottom, other.y + other.h) - Math.max(box.y, other.y);
             return w > 0 && h > 0 && w * h >= .58 * Math.min(box.w * box.h, other.w * other.h);
@@ -809,6 +821,10 @@
             continue;
           }
           const other = next[index];
+          if (source === 'field') {
+            next[index] = {...box, id:other.id, source};
+            continue;
+          }
           if (box.x >= other.x && box.y >= other.y && right <= other.x + other.w && bottom <= other.y + other.h) continue;
           const x = Math.min(other.x, box.x), y = Math.min(other.y, box.y);
           next[index] = {...other, source, x, y, w:Math.max(other.x + other.w, right) - x, h:Math.max(other.y + other.h, bottom) - y};
@@ -846,7 +862,7 @@
         }
       }
 
-      async function recognizeImage(enhanced = false) {
+      async function recognizeImage(enhanced = false, fieldsOnly = false) {
         if (!image?.naturalWidth || recognizeBusy) return;
         const target = image;
         const runId = ++recognizeRunId;
@@ -858,8 +874,8 @@
         ocrController = controller;
         recognizeBusy = true;
         markNeedsReview();
-        const primaryPass = !enhanced || !ocrComplete;
-        let phase = primaryPass ? 'primary' : 'enhanced';
+        const primaryPass = !fieldsOnly && (!enhanced || !ocrComplete);
+        let phase = fieldsOnly ? 'field' : primaryPass ? 'primary' : 'enhanced';
         setStatus(enhanced ? '正在加強辨識…' : '正在準備本機 OCR…', 'working');
         progressWrap.classList.add('show');
         progressBar.style.width = '2%';
@@ -891,7 +907,7 @@
               addRecognitionBoxes(imageFieldBoxes(target, passes, false), 'auto');
               rebuildMasks();
             }
-            if (enhanced || long) {
+            if (!fieldsOnly && (enhanced || long)) {
               phase = enhanced ? 'enhanced' : 'rescan';
               const caption = enhanced ? '加強辨識中' : '初步預覽已就緒 · 正在分段重讀';
               setStatus(caption, 'working');
@@ -914,9 +930,36 @@
               tilesDone ||= long;
               enhancedDone = enhanced;
             }
+            if (pendingFieldCategories().length) {
+              phase = 'field';
+              const caption = '初步預覽已就緒 · 正在局部重讀欄位';
+              setStatus(caption, 'working');
+              progressCaption.textContent = caption;
+              progressBar.style.width = '0%';
+              await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+              controller.signal.throwIfAborted();
+              const revision = categoryRevision;
+              const kinds = new Set(pendingFieldCategories());
+              const result = await PrivacyPhotoFields.recover(target, imagePasses, guardedWorker, {
+                selected: () => new Set([...selectedCategories()].filter(kind => kinds.has(kind))),
+                existing: () => ocrCandidates,
+                attempted: fieldAttempts,
+                signal: controller.signal,
+                progress(done, total) {
+                  progressBar.style.width = `${Math.round(done / total * 100)}%`;
+                  progressCaption.textContent = `${caption} · ${done} / ${total} 格`;
+                }
+              });
+              controller.signal.throwIfAborted();
+              fieldLimitReached ||= result.limited;
+              addRecognitionBoxes(result.boxes, 'field');
+              fieldAttempts.push(...result.attempts);
+              if (revision === categoryRevision) kinds.forEach(kind => fieldCategoriesDone.add(kind));
+            }
             progressBar.style.width = '100%';
             const completed = enhanced ? '加強辨識已完成' : '辨識已完成';
-            progressCaption.textContent = `${completed} · 共 ${masks.length} 個待檢查遮蔽區`;
+            const limitNote = fieldLimitReached ? ' · 局部重讀達上限，請檢查其餘欄位' : '';
+            progressCaption.textContent = `${completed} · 共 ${masks.length} 個待檢查遮蔽區${limitNote}`;
             setStatus(masks.length ? `${completed}，請檢查每個遮蔽框` : `${completed}，請檢查並視需要手動補框`, 'ready');
           } finally {
             await worker.terminate();
@@ -932,6 +975,7 @@
             ocrController = null;
             updateActionState();
             renderMaskList();
+            if (progressBar.style.width === '100%' && pendingFieldCategories().length) recognizeImage(false, true);
           }
         }
       }
@@ -1028,6 +1072,9 @@
         masks = [];
         ocrComplete = false;
         imagePasses = [];
+        fieldAttempts = [];
+        fieldCategoriesDone = new Set();
+        fieldLimitReached = false;
         tilesDone = false;
         enhancedDone = false;
         drawMode = false;
@@ -1118,10 +1165,14 @@
       });
       reviewCheck.addEventListener('change', updateActionState);
       categoryInputs.forEach(input => input.addEventListener('change', () => {
+        categoryRevision++;
         saveCategoryPreferences();
         rebuildMasks();
         markNeedsReview();
-        if (ocrComplete) setStatus('遮蔽欄位已更新，請再次檢查預覽', 'ready');
+        if (ocrComplete && !recognizeBusy) {
+          if (pendingFieldCategories().length) recognizeImage(false, true);
+          else setStatus('遮蔽欄位已更新，請再次檢查預覽', 'ready');
+        }
       }));
       document.querySelectorAll('[data-style]').forEach(button => button.addEventListener('click', () => {
         currentStyle = button.dataset.style;

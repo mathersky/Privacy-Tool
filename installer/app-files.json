@@ -17,15 +17,15 @@
   },
   {
     "path": "index.html",
-    "sha256": "3293f8928bb54d33208f2ea9a99dd44762b16fb4ea8f7393079e8f47570c18c4"
+    "sha256": "1b480aa89a8768e61b24903e86b6775de1fd3dc1a4d191fced371b64e49f6ba8"
   },
   {
     "path": "photo-fields.js",
-    "sha256": "328cc9051aa96703d7b8282da70ab8a7b167cf9336638824d1145c630950c2e3"
+    "sha256": "885ba5517054c892d0d22e766f3fed5a2ce6f311fe3ca0a333fa2845988f554a"
   },
   {
     "path": "photo-rescan.js",
-    "sha256": "218c71f7ade4f1aff6339f1ca45c9306d75c710e86e951ff0bb09b5ee1add1f0"
+    "sha256": "1d1bf0de56f8dba59c0b495c8144c2190a512cea2a54ff5271a4470ee928a4f0"
   },
   {
     "path": "privacy_tool.ico",
@@ -33,7 +33,7 @@
   },
   {
     "path": "recognition.js",
-    "sha256": "e937686eee4debc38fd807302248d099774445a01f940ed45e8092351db366d9"
+    "sha256": "b90758ee86fd2a97d231959a12fc37ef488ee7225c72d519a72f2243e5dc13d5"
   },
   {
     "path": "vendor/SOURCES.txt",
@@ -149,6 +149,6 @@
   },
   {
     "path": "啟動工具.py",
-    "sha256": "7eeae5864b748d5204a03c63a582c8fa93f98f887ac752b158a73856fb38e3b3"
+    "sha256": "4e010a22d41d3ba465d3bbf69d8f76e8c16e4595715163a121c3867dda11be46"
   }
 ]
