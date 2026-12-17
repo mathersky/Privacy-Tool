@@ -1,23 +1,31 @@
-﻿[
+[
   {
     "path": "audio-export.js",
-    "sha256": "72f325e84ffc88730192de6cf664a70fc1a17eb06314037b4e113df35ce6bb47"
+    "sha256": "3309a33c97ba484af62a04de8c44d63635438f7c07664096b5fa4b1fba83ffbf"
   },
   {
     "path": "document.html",
-    "sha256": "766acab429cfd6c723534a325b8b85039966a456c427c181afc6ebbdbdd45213"
+    "sha256": "e6ca2cb84b0eb1aab3c22c7c44993beb06eabfe991e95adf2b2ccc9c2d090cb3"
   },
   {
     "path": "editor.css",
-    "sha256": "9b86c70856dddcb29cb4d8f7984978d0a357e096b5b18db1b5b1ecee8c143c3a"
+    "sha256": "9bc99c99d30fbba3d0b3d9a6a6aade899b92496d749809a76bd161fcd18093bf"
   },
   {
     "path": "excel.html",
-    "sha256": "8b2cc881ca304330c3549bcc3a390e05e446c02ed92b0600e741a6fb56b68e41"
+    "sha256": "08d6075655d8c54eb5e14b7782ad961485fb78998a559821f88aada3d0b00946"
   },
   {
     "path": "index.html",
-    "sha256": "c8c608919b488d3cbbb0cc480d6b4ca37d2946a4d1a062f15de709eaca39b91d"
+    "sha256": "3293f8928bb54d33208f2ea9a99dd44762b16fb4ea8f7393079e8f47570c18c4"
+  },
+  {
+    "path": "photo-fields.js",
+    "sha256": "328cc9051aa96703d7b8282da70ab8a7b167cf9336638824d1145c630950c2e3"
+  },
+  {
+    "path": "photo-rescan.js",
+    "sha256": "218c71f7ade4f1aff6339f1ca45c9306d75c710e86e951ff0bb09b5ee1add1f0"
   },
   {
     "path": "privacy_tool.ico",
@@ -25,7 +33,7 @@
   },
   {
     "path": "recognition.js",
-    "sha256": "1ccdf0ed775f9d282a953e508651528e745cb5b4c19d4662ff500367257788a0"
+    "sha256": "e937686eee4debc38fd807302248d099774445a01f940ed45e8092351db366d9"
   },
   {
     "path": "vendor/SOURCES.txt",
@@ -137,10 +145,10 @@
   },
   {
     "path": "video.js",
-    "sha256": "64f4a8f89d0c4f32c5c30934ccd94d4d7973e7ff4f194d10eca91f39344e6415"
+    "sha256": "83a445989163c95e7c6b31e4b8922499119dfe5fbde5d4a93f5f4776ea1f2538"
   },
   {
     "path": "啟動工具.py",
-    "sha256": "23fa2ff0f9e20382fd83abdf2ac26db4208653dbd9209aa384992cafa77b59c0"
+    "sha256": "7eeae5864b748d5204a03c63a582c8fa93f98f887ac752b158a73856fb38e3b3"
   }
 ]

@@ -202,6 +202,8 @@
     }
   </style>
 <script src="recognition.js"></script>
+<script src="photo-fields.js"></script>
+<script src="photo-rescan.js"></script>
 <link rel="stylesheet" href="editor.css">
 </head>
 <body data-mode="image">
@@ -281,7 +283,7 @@
             <div id="progressCaption" class="progress-caption">準備辨識…</div>
           </div>
           <div class="button-row" style="justify-content:flex-start;margin-top:14px">
-
+            <button id="enhanceButton" class="btn btn-secondary" type="button" disabled>加強辨識</button>
             <button id="manualButton" class="btn btn-secondary" type="button" disabled>
               <svg viewBox="0 0 24 24" fill="none"><path d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
               手動補框
@@ -295,13 +297,13 @@
       <aside class="side" aria-label="隱私遮蔽設定">
         <section class="card settings-card">
           <div class="settings-heading"><span class="step">02</span><h2>選擇遮蔽加護</h2></div>
-          <p class="settings-subtitle">只框選敏感文字範圍，不會遮住同一行的其他欄位</p>
+          <p class="settings-subtitle">勾選要顯示遮蔽框的欄位。</p>
           <div id="categoryChecks" class="checks">
             <label class="check-row"><input type="checkbox" data-category="name" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">姓名</span><span class="check-meta">預設</span></label>
             <label class="check-row"><input type="checkbox" data-category="id" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">身分證字號</span><span class="check-meta">預設</span></label>
-            <label class="check-row"><input type="checkbox" data-category="phone"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">電話</span><span class="check-meta">選用</span></label>
+            <label class="check-row"><input type="checkbox" data-category="phone" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">電話</span><span class="check-meta">預設</span></label>
             <label class="check-row"><input type="checkbox" data-category="address"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">地址</span><span class="check-meta">選用</span></label>
-            <label class="check-row"><input type="checkbox" data-category="dob"><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">生日／出生日期</span><span class="check-meta">選用</span></label>
+            <label class="check-row"><input type="checkbox" data-category="dob" checked><span class="custom-check"><svg viewBox="0 0 16 16" fill="none"><path d="m3 8 3.2 3.2L13 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="check-label">生日／出生日期</span><span class="check-meta">預設</span></label>
           </div>
           <div class="divider"></div>
           <p class="settings-subtitle">遮蔽樣式</p>
@@ -338,12 +340,12 @@
             隱私設計
           </div>
           <p>圖片與辨識文字只在你的瀏覽器處理，不會上傳或保存到這個網站。</p>
-          <p class="small">首次辨識需從 CDN 載入 OCR 引擎及繁體中文模型；不會傳送你的圖片。</p>
+          <p class="small">辨識使用內附的本機 OCR 引擎與繁體中文、英文模型。</p>
         </section>
       </aside>
     </div>
   </main>
-  <footer class="shell">隱私工具 v42.4 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
+  <footer class="shell">隱私工具 v42.5 · 匯出後請檢查處理結果，再分享或送出檔案</footer>
 
   <script>
     (() => {
@@ -366,12 +368,14 @@
       let requestedDocumentTab = 'word';
       let recognizeBusy = false;
       let recognizeRunId = 0;
+      let ocrController = null;
       const dropzone = $('#dropzone');
       const viewer = $('#viewer');
       const canvas = $('#imageCanvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: false });
       const fileNameEl = $('#fileName');
       const manualButton = $('#manualButton');
+      const enhanceButton = $('#enhanceButton');
       const undoButton = $('#undoButton');
       const redoButton = $('#redoButton');
       const downloadButton = $('#downloadButton');
@@ -395,14 +399,41 @@
       let currentStyle = 'solid';
       let idCounter = 0;
       let ocrComplete = false;
+      let imagePasses = [];
+      let tilesDone = false;
+      let enhancedDone = false;
       let drawMode = false;
       let draft = null;
-      let lastOcrError = false;
 
       const categoryLabels = {
         name: '姓名', id: '身分證字號', phone: '電話', address: '地址', dob: '生日／出生日期', manual: '手動遮蔽區'
       };
-      const selectedCategories = () => new Set([...document.querySelectorAll('[data-category]:checked')].map(el => el.dataset.category));
+      const categoryInputs = [...document.querySelectorAll('#categoryChecks [data-category]')];
+      const categoryPreferenceKey = 'privacyTool.image.categories';
+      const selectedCategories = () => new Set(categoryInputs.filter(input => input.checked).map(input => input.dataset.category));
+
+      function restoreCategoryPreferences() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(categoryPreferenceKey));
+          if (!saved || typeof saved !== 'object') return;
+          for (const input of categoryInputs) {
+            const value = saved[input.dataset.category];
+            if (typeof value === 'boolean') input.checked = value;
+          }
+        } catch (error) {
+          console.warn('Could not load image category preferences', error);
+        }
+      }
+
+      function saveCategoryPreferences() {
+        try {
+          const choices = Object.fromEntries(categoryInputs.map(input => [input.dataset.category, input.checked]));
+          localStorage.setItem(categoryPreferenceKey, JSON.stringify(choices));
+        } catch (error) {
+          console.warn('Could not save image category preferences', error);
+        }
+      }
+      restoreCategoryPreferences();
 
       function setStatus(text, tone = '') {
         statusText.textContent = text;
@@ -446,10 +477,10 @@
       }
 
       function updateActionState() {
-        const canReview = Boolean(image && (ocrComplete || manualMasks.length > 0));
+        const canReview = Boolean(image && !recognizeBusy && (ocrComplete || manualMasks.length > 0));
         reviewCheck.disabled = !canReview;
-        downloadButton.disabled = !image || !reviewCheck.checked;
-        importFileButton.disabled = recognizeBusy;
+        downloadButton.disabled = !canReview || !reviewCheck.checked;
+        enhanceButton.disabled = !image || !image.naturalWidth || recognizeBusy || enhancedDone;
         manualButton.disabled = !image;
         updateHistoryButtons();
         $('#clearMasksButton').disabled = !image || masks.length === 0;
@@ -510,7 +541,7 @@
         for (const mask of masks) {
           applyMask(ctx, image, mask);
           ctx.save();
-          ctx.strokeStyle = mask.source === 'manual' ? 'rgba(201,139,53,.92)' : 'rgba(31,151,128,.92)';
+          ctx.strokeStyle = {manual:'#c98b35', rescan:'#3186d9', enhanced:'#8246c0'}[mask.source] || '#1f9780';
           ctx.lineWidth = Math.max(2, Math.round(canvas.width / 900));
           ctx.setLineDash([8, 5]);
           ctx.strokeRect(mask.x, mask.y, mask.w, mask.h);
@@ -559,7 +590,7 @@
             title.textContent = `${kindLabel(mask.kind)} #${sameTypeIndex}`;
             const detail = document.createElement('span');
             detail.className = 'mask-detail';
-            detail.textContent = mask.source === 'manual' ? '手動' : '自動辨識';
+            detail.textContent = {manual:'手動', rescan:'分段重讀補框', enhanced:'加強辨識補框'}[mask.source] || '自動辨識';
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'remove-mask';
@@ -735,83 +766,170 @@
           setStatus('圖片超過 30 MB，請先縮小圖片再匯入');
           return;
         }
-        if (activeUrl) URL.revokeObjectURL(activeUrl);
+        resetImage();
         activeUrl = URL.createObjectURL(file);
         originalName = file.name || 'image';
         fileNameEl.textContent = originalName;
-        image = new Image();
-        image.onload = () => {
+        const nextImage = new Image();
+        image = nextImage;
+        nextImage.onload = () => {
+          if (image !== nextImage) return;
           dropzone.style.display = 'none';
           viewer.classList.add('active');
           emptyHint.classList.remove('show');
-          canvas.classList.toggle('draw-mode', drawMode);
           canvas.width = image.naturalWidth;
           canvas.height = image.naturalHeight;
-          ocrCandidates = [];
-          manualMasks = [];
-          maskUndoStack = [];
-          maskRedoStack = [];
-          masks = [];
-          ocrComplete = false;
-          lastOcrError = false;
-          draft = null;
-          recognizeBusy = false;
-          progressWrap.classList.remove('show');
           renderMaskList();
           updateCanvasSize();
           setStatus(`${image.naturalWidth.toLocaleString()} × ${image.naturalHeight.toLocaleString()} 像素，已自動啟動辨識`, 'working');
           markNeedsReview();
-          window.setTimeout(() => { if (image && image.complete && !ocrComplete) recognizeImage(); }, 80);
+          window.setTimeout(() => { if (image === nextImage) recognizeImage(); }, 80);
         };
-        image.onerror = () => setStatus('圖片載入失敗，請換一張圖片再試');
-        image.src = activeUrl;
+        nextImage.onerror = () => {
+          if (image !== nextImage) return;
+          resetImage();
+          setStatus('圖片載入失敗，請換一張圖片再試');
+        };
+        nextImage.src = activeUrl;
         updateActionState();
       }
 
-      async function recognizeImage() {
-        if (!image || recognizeBusy) return;
+      function mergeImageBoxes(previous, boxes, source) {
+        const next = previous.slice();
+        for (const box of boxes) {
+          const right = box.x + box.w, bottom = box.y + box.h;
+          const index = next.findIndex(other => {
+            if (other.kind !== box.kind) return false;
+            const w = Math.min(right, other.x + other.w) - Math.max(box.x, other.x);
+            const h = Math.min(bottom, other.y + other.h) - Math.max(box.y, other.y);
+            return w > 0 && h > 0 && w * h >= .58 * Math.min(box.w * box.h, other.w * other.h);
+          });
+          if (index < 0) {
+            next.push({...box, id:++idCounter, source});
+            continue;
+          }
+          const other = next[index];
+          if (box.x >= other.x && box.y >= other.y && right <= other.x + other.w && bottom <= other.y + other.h) continue;
+          const x = Math.min(other.x, box.x), y = Math.min(other.y, box.y);
+          next[index] = {...other, source, x, y, w:Math.max(other.x + other.w, right) - x, h:Math.max(other.y + other.h, bottom) - y};
+        }
+        return next;
+      }
+
+      function addRecognitionBoxes(boxes, source) {
+        if (!boxes.length) return;
+        ocrCandidates = mergeImageBoxes(ocrCandidates, boxes, source);
+        // An undo of a manual edit must still include detections that finished later.
+        for (const snapshot of [...maskUndoStack, ...maskRedoStack]) {
+          snapshot.ocrCandidates = mergeImageBoxes(snapshot.ocrCandidates, boxes, source);
+        }
+        rebuildMasks();
+        markNeedsReview();
+      }
+
+      function imageFieldBoxes(target, passes, enhanced) {
+        const width = target.naturalWidth, height = target.naturalHeight;
+        let sample = null;
+        if (enhanced && width * height <= 16_000_000) {
+          sample = document.createElement('canvas');
+          sample.width = width;
+          sample.height = height;
+          const context = sample.getContext('2d', {willReadFrequently:true});
+          context.fillStyle = 'white';
+          context.fillRect(0, 0, width, height);
+          context.drawImage(target, 0, 0);
+        }
+        try {
+          return PrivacyPhotoFields.propose({width, height, passes, canvas:sample});
+        } finally {
+          if (sample) sample.width = sample.height = 1;
+        }
+      }
+
+      async function recognizeImage(enhanced = false) {
+        if (!image?.naturalWidth || recognizeBusy) return;
+        const target = image;
         const runId = ++recognizeRunId;
         if (!window.Tesseract || typeof Tesseract.createWorker !== 'function') {
           setStatus('OCR 引擎載入失敗，請重新整理頁面後再試');
           return;
         }
+        const controller = new AbortController();
+        ocrController = controller;
         recognizeBusy = true;
-        updateActionState();
-        manualButton.disabled = true;
-        setStatus('正在準備本機 OCR…', 'working');
+        markNeedsReview();
+        const primaryPass = !enhanced || !ocrComplete;
+        let phase = primaryPass ? 'primary' : 'enhanced';
+        setStatus(enhanced ? '正在加強辨識…' : '正在準備本機 OCR…', 'working');
         progressWrap.classList.add('show');
         progressBar.style.width = '2%';
         progressCaption.textContent = '正在載入繁體中文與英文辨識模型…';
         try {
           const worker = await PrivacyOCR.worker(message => {
-              if (runId !== recognizeRunId) return;
-              if (message.status) progressCaption.textContent = message.status === 'recognizing text' ? '正在辨識圖片文字…' : '正在載入 OCR 引擎…';
-              if (typeof message.progress === 'number') progressBar.style.width = `${Math.max(2, Math.round(message.progress * 100))}%`;
+            if (runId !== recognizeRunId || phase !== 'primary') return;
+            if (message.status) progressCaption.textContent = message.status === 'recognizing text' ? '正在辨識圖片文字…' : '正在載入 OCR 引擎…';
+            if (typeof message.progress === 'number') progressBar.style.width = `${Math.max(2, Math.round(message.progress * 100))}%`;
           });
           try {
-            const result = await PrivacyOCR.scan(image,worker);
-            if(runId !== recognizeRunId)return;
-            ocrCandidates=result.privacyBoxes.map(box=>({...box,id:++idCounter}));
-            rebuildMasks();
-            ocrComplete = true;
-            lastOcrError = false;
+            controller.signal.throwIfAborted();
+            const cancelled = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {once:true}));
+            const guardedWorker = {
+              setParameters: (...args) => Promise.race([cancelled, worker.setParameters(...args)]),
+              recognize: (...args) => Promise.race([cancelled, worker.recognize(...args)])
+            };
+            const long = PrivacyPhotoRescan.isLong(target.naturalWidth, target.naturalHeight);
+            if (primaryPass) {
+              const passes = [];
+              const result = await PrivacyOCR.scan(target, guardedWorker, {onPass: pass => passes.push(pass)});
+              controller.signal.throwIfAborted();
+              imagePasses = passes;
+              ocrCandidates = result.privacyBoxes.map(box => ({...box,id:++idCounter}));
+              for (const snapshot of [...maskUndoStack, ...maskRedoStack]) {
+                snapshot.ocrCandidates = ocrCandidates.slice();
+              }
+              ocrComplete = true;
+              addRecognitionBoxes(imageFieldBoxes(target, passes, false), 'auto');
+              rebuildMasks();
+            }
+            if (enhanced || long) {
+              phase = enhanced ? 'enhanced' : 'rescan';
+              const caption = enhanced ? '加強辨識中' : '初步預覽已就緒 · 正在分段重讀';
+              setStatus(caption, 'working');
+              progressCaption.textContent = `${caption}…`;
+              progressBar.style.width = '0%';
+              // Paint the initial preview and progress before starting the next pass.
+              await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+              controller.signal.throwIfAborted();
+              const layout = enhanced ? imageFieldBoxes(target, imagePasses, true) : [];
+              const rescanned = await PrivacyPhotoRescan.scan(target, guardedWorker, {
+                enhanced, tilesDone,
+                onProgress(done, total) {
+                  controller.signal.throwIfAborted();
+                  progressBar.style.width = `${Math.round(done / total * 100)}%`;
+                  progressCaption.textContent = `${caption} · ${done} / ${total} 區`;
+                }
+              });
+              controller.signal.throwIfAborted();
+              addRecognitionBoxes(layout.concat(rescanned), phase);
+              tilesDone ||= long;
+              enhancedDone = enhanced;
+            }
             progressBar.style.width = '100%';
-            progressCaption.textContent = `辨識完成 · 共找到 ${masks.length} 個待檢查遮蔽區`;
-            setStatus(masks.length ? '辨識完成，請檢查每個遮蔽框' : '辨識完成，未找到候選區；請檢查並視需要手動補框', masks.length ? 'ready' : '');
+            const completed = enhanced ? '加強辨識已完成' : '辨識已完成';
+            progressCaption.textContent = `${completed} · 共 ${masks.length} 個待檢查遮蔽區`;
+            setStatus(masks.length ? `${completed}，請檢查每個遮蔽框` : `${completed}，請檢查並視需要手動補框`, 'ready');
           } finally {
             await worker.terminate();
           }
         } catch (error) {
-          if (runId !== recognizeRunId) return;
-          lastOcrError = true;
+          if (runId !== recognizeRunId || controller.signal.aborted) return;
           console.error('Local OCR failed', error);
-          progressCaption.textContent = '辨識失敗。你仍可手動框選敏感區域。';
-          setStatus('OCR 載入或辨識失敗；可重新匯入後重試，或手動補框');
+          progressCaption.textContent = phase === 'primary' ? '辨識失敗，可重試或手動補框。' : '重讀中斷，請檢查初步預覽或重試加強辨識。';
+          setStatus(progressCaption.textContent);
         } finally {
           if (runId === recognizeRunId) {
             recognizeBusy = false;
-            ocrComplete = ocrComplete || manualMasks.length > 0;
-            manualButton.disabled = !image;
+            ocrController = null;
             updateActionState();
             renderMaskList();
           }
@@ -819,7 +937,7 @@
       }
 
       function enterManualMode() {
-        if (!image) return;
+        if (!image?.naturalWidth) return;
         drawMode = !drawMode;
         document.body.classList.toggle('focus-edit',drawMode);
         canvas.closest('.stage-card').classList.toggle('focused',drawMode);
@@ -829,10 +947,7 @@
         manualButton.textContent = drawMode ? '完成手動補框' : '手動補框';
         canvas.classList.toggle('draw-mode', drawMode);
         setStatus(drawMode ? '在圖片上按住拖曳，框住需要遮蔽的區域' : '手動補框模式已結束', drawMode ? 'ready' : '');
-        if (!drawMode && manualMasks.length) {
-          ocrComplete = true;
-          markNeedsReview();
-        }
+        if (!drawMode && manualMasks.length) markNeedsReview();
       }
 
       function pointerPoint(event) {
@@ -875,20 +990,21 @@
       }
 
       function downloadImage() {
-        if (!image || !reviewCheck.checked) return;
+        if (downloadButton.disabled) return;
+        const exportedImage = image;
+        const base = originalName.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70) || 'image';
         const out = renderExportCanvas();
         out.toBlob(blob => {
           if (!blob) { setStatus('圖片匯出失敗，請再試一次'); return; }
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement('a');
-          const base = originalName.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 70) || 'image';
           anchor.href = url;
           anchor.download = `${base}-privacy.png`;
           document.body.append(anchor);
           anchor.click();
           anchor.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1500);
-          setStatus('已下載 PNG 遮蔽圖片', 'ready');
+          if (image === exportedImage) setStatus('已下載 PNG 遮蔽圖片', 'ready');
         }, 'image/png');
       }
 
@@ -896,6 +1012,8 @@
         if (activeUrl) URL.revokeObjectURL(activeUrl);
         activeUrl = null;
         recognizeRunId++;
+        ocrController?.abort();
+        ocrController = null;
         recognizeBusy = false;
         image = null;
         fileInput.value = '';
@@ -909,7 +1027,11 @@
         maskRedoStack = [];
         masks = [];
         ocrComplete = false;
+        imagePasses = [];
+        tilesDone = false;
+        enhancedDone = false;
         drawMode = false;
+        canvas.classList.remove('draw-mode');
         canvas.closest('.stage-card').classList.remove('focused');document.body.classList.remove('focus-edit');
         draft = null;
         manualButton.textContent = '手動補框';
@@ -974,11 +1096,19 @@
       ['dragleave', 'drop'].forEach(type => dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.remove('dragover'); }));
       dropzone.addEventListener('drop', event => routeImportedFile(event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0]));
       manualButton.addEventListener('click', enterManualMode);
+      enhanceButton.addEventListener('click', () => recognizeImage(true));
       undoButton.addEventListener('click', () => applyMaskHistory(maskUndoStack, maskRedoStack, '已復原上一個遮蔽動作'));
       redoButton.addEventListener('click', () => applyMaskHistory(maskRedoStack, maskUndoStack, '已重做下一個遮蔽動作'));
       downloadButton.addEventListener('click', downloadImage);
       $('#resetButton').addEventListener('click', resetImage);
       $('#clearMasksButton').addEventListener('click', () => {
+        if (recognizeBusy) {
+          recognizeRunId++;
+          ocrController?.abort();
+          ocrController = null;
+          recognizeBusy = false;
+          progressWrap.classList.remove('show');
+        }
         if (masks.length) saveMaskHistory();
         ocrCandidates = [];
         manualMasks = [];
@@ -987,7 +1117,8 @@
         setStatus('已清除遮蔽框；請重新匯入圖片自動辨識，或手動補框');
       });
       reviewCheck.addEventListener('change', updateActionState);
-      document.querySelectorAll('[data-category]').forEach(input => input.addEventListener('change', () => {
+      categoryInputs.forEach(input => input.addEventListener('change', () => {
+        saveCategoryPreferences();
         rebuildMasks();
         markNeedsReview();
         if (ocrComplete) setStatus('遮蔽欄位已更新，請再次檢查預覽', 'ready');

@@ -1163,7 +1163,7 @@ function hasIdCellInk(canvas, box, typicalWidth, typicalHeight) {
     count >= Math.max(8, typicalWidth * typicalHeight * .05);
 }
 
-async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, tryId = true } = {}) {
+async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, tryId = true, onPass } = {}) {
   const { width, height } = native;
   const scale = Math.min(upscale, maxEdge / Math.max(width, height));
   const grid = rotated ? null : ruledPage(native);
@@ -1192,6 +1192,7 @@ async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, t
       tessedit_char_whitelist: '', user_defined_dpi: '300' });
     const result = await worker.recognize(canvas, {}, { blocks: true });
     const lines = extractOcrLines(result.data || {});
+    onPass?.(lines, 1 / scale);
     if (tryId) identity.tableAnchors.push(...idWordAnchors(lines, 1 / scale));
     // Each segmentation pass supplies its own reading order and table geometry.
     boxes.push(...detect(lines, 1 / scale, width, height, grid, identity));
@@ -1203,7 +1204,7 @@ async function scanCanvas(native, worker, maxEdge, upscale, { rotated = false, t
   return mergeBoxes(boxes);
 }
 
-async function scanImage(image, worker, { video = false, renderedPage = false, tryRotation = true } = {}) {
+async function scanImage(image, worker, { video = false, renderedPage = false, tryRotation = true, onPass } = {}) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
   const native = document.createElement('canvas');
@@ -1217,7 +1218,12 @@ async function scanImage(image, worker, { video = false, renderedPage = false, t
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(image, 0, 0, native.width, native.height);
   const upscale = renderedPage ? 1 : 2;
-  const boxes = await scanCanvas(native, worker, maxEdge, upscale, { tryId: !video });
+  const sx = width / native.width;
+  const sy = height / native.height;
+  const boxes = await scanCanvas(native, worker, maxEdge, upscale, {
+    tryId: !video,
+    onPass: onPass && ((lines, scale) => onPass({ lines, sx: sx * scale, sy: sy * scale })),
+  });
   if (!video && tryRotation && !boxes.some(box => (box.confidence ?? 100) >= 60)) {
     const rotated = document.createElement('canvas');
     for (const turn of [1, 3, 2]) {
@@ -1240,8 +1246,6 @@ async function scanImage(image, worker, { video = false, renderedPage = false, t
       if (candidates.some(box => (box.confidence ?? 100) >= 60)) break;
     }
   }
-  const sx = width / native.width;
-  const sy = height / native.height;
   return { privacyBoxes: mergeBoxes(boxes).map(box => ({ ...box, x: box.x * sx, y: box.y * sy, w: box.w * sx, h: box.h * sy })) };
 }
 const pendingScans = new WeakMap();

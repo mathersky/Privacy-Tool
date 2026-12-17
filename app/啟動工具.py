@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the local Python desktop shell for Privacy Tool v42.4."""
+"""Start the local Python desktop shell for Privacy Tool v42.5."""
 from __future__ import annotations
 
 import os
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 _installed_root = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "PrivacyTool"
 _in_slot = ROOT.parent == _installed_root / "versions" and re.fullmatch(r"build-[a-f0-9]{32}", ROOT.name)
 PORT_FILE = (_installed_root if _in_slot else ROOT) / "privacy-tool-port.txt"
-APP_VERSION = "v42.4"
+APP_VERSION = "v42.5"
 GITHUB_OWNER = "mathersky"
 GITHUB_REPOSITORY = "Privacy-Tool"
 GITHUB_LATEST_RELEASE = "https://api.github.com/repos/{}/{}/releases/latest".format(
@@ -37,7 +37,15 @@ OPTIONAL_UPDATE_FILES = ("README.txt",)
 UPDATE_USER_AGENT = "PrivacyToolUpdater/1.0"
 DEFAULT_PORT = 63481
 PORT_ATTEMPTS = 100
-STATIC_ASSETS = ('audio-export.js', 'vendor/ffmpeg-core.js', 'vendor/ffmpeg-core.wasm', 'editor.css', 'video.js', 'recognition.js', 'vendor/chi_tra.traineddata.gz', 'vendor/eng.traineddata.gz', 'vendor/jszip.min.js', 'vendor/mammoth.browser.min.js', 'vendor/mediabunny.min.mjs', 'vendor/pdf-lib.min.js', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/tesseract-core-lstm.wasm.js', 'vendor/tesseract-core-simd-lstm.wasm.js', 'vendor/tesseract.min.js', 'vendor/worker.min.js', 'vendor/xlsx.full.min.js')
+STATIC_ASSETS = (
+    'audio-export.js', 'editor.css', 'video.js', 'recognition.js',
+    'photo-fields.js', 'photo-rescan.js', 'vendor/ffmpeg-core.js', 'vendor/ffmpeg-core.wasm',
+    'vendor/chi_tra.traineddata.gz', 'vendor/eng.traineddata.gz', 'vendor/jszip.min.js',
+    'vendor/mammoth.browser.min.js', 'vendor/mediabunny.min.mjs', 'vendor/pdf-lib.min.js',
+    'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/tesseract-core-lstm.wasm.js',
+    'vendor/tesseract-core-simd-lstm.wasm.js', 'vendor/tesseract.min.js', 'vendor/worker.min.js',
+    'vendor/xlsx.full.min.js',
+)
 ALLOWED_FILES = {"index.html", "excel.html", "document.html", *STATIC_ASSETS}
 REQUIRED_UPDATE_FILES += STATIC_ASSETS + ("vendor/pdf-fonts.zip",)
 
